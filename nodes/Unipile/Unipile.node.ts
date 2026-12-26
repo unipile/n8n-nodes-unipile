@@ -267,7 +267,7 @@ export class Unipile implements INodeType {
       { displayName: "End (ISO 8601)", name: "eventEnd", type: "string", default: "", required: true, displayOptions: show("calendar", "createEvent") },
       { displayName: "Attendee Emails", name: "attendees", type: "string", default: "", description: "Comma-separated", displayOptions: show("calendar", "createEvent") },
       { displayName: "Fields (JSON)", name: "eventFields", type: "json", default: "{}", description: "Event fields such as location, body or timezone. Start and end accept ISO strings or v2 timing objects and override the form values.", displayOptions: { show: { resource: ["calendar"], operation: ["createEvent", "updateEvent"] } } },
-      { displayName: "Response", name: "rsvpStatus", type: "options", options: [{ name: "Yes", value: "yes" }, { name: "Maybe", value: "maybe" }, { name: "No", value: "no" }], default: "yes", displayOptions: show("calendar", "rsvpEvent") },
+      { displayName: "Response", name: "rsvpStatus", type: "options", options: [{ name: "Select a Response", value: "" }, { name: "Yes", value: "yes" }, { name: "Maybe", value: "maybe" }, { name: "No", value: "no" }], default: "", required: true, displayOptions: show("calendar", "rsvpEvent") },
 
       // ---- Post ----
       accountIdField("post"),
@@ -392,8 +392,14 @@ export class Unipile implements INodeType {
               result = await unipileMethod.call(this, "PATCH", accountId, `${path}/${eventId}`, normalizeEventTimes({ ...fields }));
             }
           } else if (operation === "deleteEvent") result = await unipileMethod.call(this, "DELETE", accountId, `/calendars/${encodeURIComponent(str("calendarId", index))}/events/${encodeURIComponent(str("eventId", index))}`);
-          else if (operation === "rsvpEvent") result = await unipileMethod.call(this, "POST", accountId, `/calendars/${encodeURIComponent(str("calendarId", index))}/events/${encodeURIComponent(str("eventId", index))}/rsvp`, { status: str("rsvpStatus", index) || "yes" });
-          else throw new Error(`Unsupported operation: ${operation}`);
+          else if (operation === "rsvpEvent") {
+            const status = str("rsvpStatus", index);
+            if (status !== "yes" && status !== "maybe" && status !== "no") {
+              throw new Error("Select an RSVP response (Yes, Maybe or No)");
+            }
+
+            result = await unipileMethod.call(this, "POST", accountId, `/calendars/${encodeURIComponent(str("calendarId", index))}/events/${encodeURIComponent(str("eventId", index))}/rsvp`, { status });
+          } else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "post") {
           if (operation === "create") result = await unipileMethod.call(this, "POST", accountId, "/posts", { text: str("text", index) });
           else if (operation === "get") result = await unipileMethod.call(this, "GET", accountId, `/posts/${encodeURIComponent(str("postId", index))}`);
