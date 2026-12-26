@@ -62,10 +62,16 @@ export async function unipileAnyEndpoint(
   body?: IDataObject,
   qs?: IDataObject,
 ): Promise<any> {
+  const url = path.startsWith("/") ? path : `/${path}`;
+  const normalized = new URL(BASE_URL + url);
+  if (!path || url.startsWith("//") || /[\\\r\n\t]/.test(path) || !normalized.href.startsWith(BASE_URL + "/")) {
+    throw new NodeOperationError(this.getNode(), "Provide a path relative to the Unipile API");
+  }
+
   return this.helpers.httpRequestWithAuthentication.call(this, "unipileApi", {
     method,
     baseURL: BASE_URL,
-    url: path.startsWith("/") ? path : `/${path}`,
+    url,
     body,
     qs: qs && Object.keys(qs).length ? qs : undefined,
     json: true,
