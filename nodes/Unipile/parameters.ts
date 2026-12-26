@@ -25,13 +25,17 @@ export function operationOptions(resource: string) {
   }));
 }
 
+const PROFILE_DAYS = [14, 28, 90, 365];
+
 const hints: Record<string, string> = {
   reply_to_provider_id: "Original email ID returned by the provider. Takes precedence over Reply To Message ID.",
   users_ids: "One provider ID for a direct chat, or comma-separated IDs for a group",
   disappearing_messages_timer: "Retention in seconds, or off to disable. Available values depend on the provider.",
   muted_until: "JSON date string or boolean",
   chat_id: "Existing group chat to link. Leave empty when creating a new chat by name.",
-  date_range: "Number of days to include (14, 28, 90 or 365)",
+  date_range: "Number of days to include",
+  quoted_post_id: "Leave Text empty to repost this post without a comment",
+  account_ids: "Nonempty JSON array of account IDs. To include every account, use All Accounts instead.",
   spotlights: "JSON array of Recruiter spotlight filters supported by this talent pool",
   cursor: "Pagination token from the previous response",
   attachments: "JSON array of v2 attachments. Use content, filename and content_type for files. Supported messages also accept send_mode and metadata.waveform.",
@@ -70,6 +74,9 @@ function property(name: string, field: Field, operation: string): INodePropertie
     displayName: title(name),
     description: name === "specifics" ? specifics[operation] : hints[name],
   };
+  if (name === "date_range") {
+    return { ...base, type: "options", default: 90, options: PROFILE_DAYS.map(value => ({ name: value + " days", value })) };
+  }
   if (Array.isArray(field)) {
     const options = field.map(value => ({ name: value, value }));
     return { ...base, type: "options", default: "", options: [{ name: "Select a Value", value: "" }, ...options] };
@@ -124,6 +131,37 @@ function fields(spec: Parameters | Route): INodeProperties[] {
   return result;
 }
 
+export const WEBHOOK_OUTPUTS = ["createWebhookEndpoint", "updateWebhookEndpoint", "listWebhookEndpoints"];
+
+const signingSecrets: INodeProperties = {
+  displayName: "Include Webhook Signing Secrets", name: "includeSigningSecrets", type: "boolean", default: false,
+  noDataExpression: true,
+  description: "Whether to expose webhook signing secrets to downstream nodes and execution history",
+};
+
+export const webhookFields: INodeProperties[] = [
+  {
+    displayName: "Replay to All Eligible Endpoints", name: "replayAll", type: "boolean", default: false,
+    noDataExpression: true,
+    description: "Whether to replay to every matching application endpoint. Otherwise provide Endpoint ID in Additional Fields.",
+    displayOptions: { show: { resource: ["webhook"], operation: ["replayWebhookEvent"] } },
+  },
+  {
+    displayName: "Use API Key Scope", name: "useKeyScope", type: "boolean", default: false,
+    noDataExpression: true,
+    description: "Whether to use the key's own scope or the entire application for a service key. Otherwise provide Account Scope ID.",
+    displayOptions: { show: { resource: ["webhook"], operation: ["createWebhookEndpoint"] } },
+  },
+  {
+    displayName: "All Accounts", name: "allAccounts", type: "boolean", default: false,
+    noDataExpression: true,
+    description: "Whether to include all current and future accounts in this scope or application. Otherwise provide Account IDs on creation or omit on update to keep the selection.",
+    displayOptions: { show: { resource: ["webhook"], operation: ["createWebhookEndpoint", "updateWebhookEndpoint"] } },
+  },
+  { ...signingSecrets, displayOptions: { show: { resource: ["webhook"], operation: WEBHOOK_OUTPUTS } } },
+  { ...signingSecrets, displayOptions: { show: { resource: ["anyEndpoint"] } } },
+];
+
 export const routeFields = [...ROUTES, ...EXTENSIONS].flatMap(fields);
 
 export function requestPath(context: IExecuteFunctions, index: number, route: Route) {
@@ -141,6 +179,11 @@ export function recipients(value: string) {
 }
 
 function readValue(name: string, field: Field, value: IDataObject[string]) {
+  if (name === "date_range") {
+    const days = Number(value);
+    if (!PROFILE_DAYS.includes(days)) throw new Error("Select 14, 28, 90 or 365 days");
+    return days;
+  }
   if (field === "boolean") {
     if (value === "true" || value === true) return true;
     if (value === "false" || value === false) return false;
@@ -167,6 +210,43 @@ function isCollection(value: unknown): value is IDataObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function applyWebhookTargets(
+  context: IExecuteFunctions, index: number, operation: string, selected: IDataObject, query: IDataObject, body: IDataObject,
+) {
+  function requireTarget(name: string, value: unknown, toggle: string) {
+    if (context.getNodeParameter(toggle, index, false) === true) {
+      if (Object.hasOwn(selected, name)) throw new Error("Remove " + title(name) + " when using the broader target");
+    } else if (typeof value !== "string" || !value.trim()) {
+      throw new Error("Provide " + title(name) + " or explicitly select the broader target");
+    }
+  }
+
+  if (operation === "replayWebhookEvent") {
+    requireTarget("endpoint_id", query.endpoint_id, "replayAll");
+    return;
+  }
+  if (operation === "createWebhookEndpoint") {
+    requireTarget("account_scope_id", body.account_scope_id, "useKeyScope");
+  } else if (operation !== "updateWebhookEndpoint") {
+    return;
+  }
+
+  if (Object.hasOwn(selected, "expected_account_ids") && !Array.isArray(body.expected_account_ids)) {
+    throw new Error("Provide the previously read Account IDs for the concurrency check");
+  }
+
+  const specified = Object.hasOwn(selected, "account_ids");
+  if (context.getNodeParameter("allAccounts", index, false) === true) {
+    if (specified) throw new Error("Remove Account IDs when selecting All Accounts");
+    body.account_ids = [];
+  } else if (specified || operation === "createWebhookEndpoint") {
+    const ids = body.account_ids;
+    if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== "string" || !id.trim())) {
+      throw new Error("Provide a nonempty list of Account IDs or explicitly select All Accounts");
+    }
+  }
+}
+
 export function parameters(context: IExecuteFunctions, index: number, spec?: Parameters) {
   const query: IDataObject = {};
   const body: IDataObject = {};
@@ -180,8 +260,10 @@ export function parameters(context: IExecuteFunctions, index: number, spec?: Par
     for (const [name, field] of Object.entries(fields)) {
       const mandatory = required.includes(name);
       const value = mandatory ? context.getNodeParameter("input_" + name, index, "") : selected[name];
-      // The v2 text key must be present even for attachment-only messages.
-      if (mandatory && name === "text" && value === "") {
+      // An omitted PATCH field keeps the old value. An explicit empty string clears it.
+      const clearable = (operation === "updateUserProfile" && name === "bio") ||
+        (operation === "updateCommunity" && name === "description");
+      if (value === "" && (clearable || (mandatory && name === "text"))) {
         target[name] = "";
         continue;
       }
@@ -195,6 +277,7 @@ export function parameters(context: IExecuteFunctions, index: number, spec?: Par
 
   collect(query, spec.query);
   collect(body, spec.body);
+  if (spec.resource === "webhook") applyWebhookTargets(context, index, operation, selected, query, body);
   if (spec.operation === "addCommunityChat" && Boolean(body.chat_id) === Boolean(body.name)) {
     throw new Error("Provide either an existing chat ID or a new chat name");
   }

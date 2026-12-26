@@ -38,6 +38,12 @@ Requests go to `https://api.unipile.com/v2` with the key in the `X-API-KEY` head
 
 Methods operations take an **Account ID** (`unipile_account_id` from List Accounts). Core operations ask for identifiers only where required. Available operations depend on the provider, connected account and API key permissions.
 
+### Webhook delivery
+
+- For replay, enter an Endpoint ID or explicitly enable **Replay to All Eligible Endpoints**.
+- When creating a destination, enter an Account Scope ID or select **Use API Key Scope**. With a service key, this selects the application. Provide a nonempty array of Account IDs or enable **All Accounts** to include current and future accounts. On update, omit both to keep the current selection.
+- Webhook endpoint responses omit signing secrets by default, including standard endpoint responses from **Any Endpoint**. Enable **Include Webhook Signing Secrets** only if downstream nodes and execution history may receive them.
+
 ### Request fields
 
 - Use **Additional Fields** for optional parameters. To paginate a supported search, map the previous response cursor into **Cursor**. The node sends it in the query, separately from search filters.

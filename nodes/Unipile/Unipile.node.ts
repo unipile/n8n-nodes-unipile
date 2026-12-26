@@ -9,7 +9,7 @@ import type {
 import { NodeConnectionTypes, NodeOperationError } from "n8n-workflow";
 import { compact, parseJson, unipileAnyEndpoint, unipileControlPlane, unipileMethod } from "./GenericFunctions";
 import { EXTENSIONS, ROUTES } from "./routes";
-import { needsAccount, operationOptions, parameters, recipients, requestPath, RESOURCES, routeFields } from "./parameters";
+import { needsAccount, operationOptions, parameters, recipients, requestPath, RESOURCES, routeFields, webhookFields, WEBHOOK_OUTPUTS } from "./parameters";
 
 const show = (resource: string, operation?: string) => ({ show: { resource: [resource], ...(operation ? { operation: [operation] } : {}) } });
 
@@ -52,6 +52,18 @@ function normalizeEventTimes(body: IDataObject): IDataObject {
       : { type: "datetime", date_time: time };
   }
   return body;
+}
+
+function withoutSigningSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutSigningSecrets);
+  if (!value || typeof value !== "object") return value;
+
+  const endpoint = { ...value };
+  if ("secret" in endpoint) delete endpoint.secret;
+  if ("data" in endpoint && Array.isArray(endpoint.data)) {
+    endpoint.data = endpoint.data.map(withoutSigningSecrets);
+  }
+  return endpoint;
 }
 
 export class Unipile implements INodeType {
@@ -298,7 +310,8 @@ export class Unipile implements INodeType {
         default: "create",
       },
       { displayName: "Post ID", name: "postId", type: "string", default: "", required: true, displayOptions: { show: { resource: ["post"], operation: ["get", "comment", "listComments", "addReaction"] } } },
-      { displayName: "Text", name: "text", type: "string", default: "", required: true, typeOptions: { rows: 4 }, displayOptions: { show: { resource: ["post"], operation: ["create", "comment"] } } },
+      { displayName: "Text", name: "text", type: "string", default: "", typeOptions: { rows: 4 }, description: "Leave empty to repost using Quoted Post ID", displayOptions: show("post", "create") },
+      { displayName: "Text", name: "text", type: "string", default: "", required: true, typeOptions: { rows: 4 }, displayOptions: show("post", "comment") },
       { displayName: "Reaction", name: "reaction", type: "options", options: [
         ...["angry", "care", "haha", "like", "love", "sad", "wow"].map(reaction => ({ name: "Facebook " + reaction, value: "facebook_" + reaction })),
         { name: "Celebrate", value: "celebrate" }, { name: "Funny", value: "funny" }, { name: "Insightful", value: "insightful" }, { name: "Like", value: "like" }, { name: "Love", value: "love" }, { name: "Support", value: "support" }], default: "like", displayOptions: show("post", "addReaction") },
@@ -311,6 +324,7 @@ export class Unipile implements INodeType {
           options: initial ? operationOptions(value) : [{ name: "Select an Operation", value: "" }, ...operationOptions(value)],
         },
       ]),
+      ...webhookFields,
       ...routeFields,
 
       // ---- Any Endpoint ----
@@ -440,8 +454,14 @@ export class Unipile implements INodeType {
             result = await unipileMethod.call(this, "POST", accountId, `/calendars/${encodeURIComponent(str("calendarId", index))}/events/${encodeURIComponent(str("eventId", index))}/rsvp`, { status });
           } else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "post") {
-          if (operation === "create") result = await unipileMethod.call(this, "POST", accountId, "/posts", { ...additional, text: str("text", index) });
-          else if (operation === "get") result = await unipileMethod.call(this, "GET", accountId, `/posts/${encodeURIComponent(str("postId", index))}`);
+          if (operation === "create") {
+            const text = str("text", index);
+            const quoted = additional.quoted_post_id;
+            if (!text && (typeof quoted !== "string" || !quoted.trim())) {
+              throw new Error("Provide text or a Quoted Post ID");
+            }
+            result = await unipileMethod.call(this, "POST", accountId, "/posts", { ...additional, text });
+          } else if (operation === "get") result = await unipileMethod.call(this, "GET", accountId, `/posts/${encodeURIComponent(str("postId", index))}`);
           else if (operation === "comment") result = await unipileMethod.call(this, "POST", accountId, `/posts/${encodeURIComponent(str("postId", index))}/comments`, { ...additional, text: str("text", index) });
           else if (operation === "listComments") result = await unipileMethod.call(this, "GET", accountId, `/posts/${encodeURIComponent(str("postId", index))}/comments`);
           else if (operation === "addReaction") result = await unipileMethod.call(this, "POST", accountId, `/posts/${encodeURIComponent(str("postId", index))}/reactions`, { ...additional, reaction: str("reaction", index) });
@@ -456,6 +476,14 @@ export class Unipile implements INodeType {
           );
         } else {
           throw new Error(`Unsupported resource: ${resource}`);
+        }
+
+        // Any Endpoint can also return the v2 webhook endpoint models.
+        const rawEndpoint = resource === "anyEndpoint" && result && typeof result === "object" && "object" in result &&
+          (result.object === "WebhookEndpoint" || result.object === "WebhookEndpoints");
+        if ((rawEndpoint || (route && WEBHOOK_OUTPUTS.includes(route.operation))) &&
+            this.getNodeParameter("includeSigningSecrets", index, false) !== true) {
+          result = withoutSigningSecrets(result);
         }
 
         if (Array.isArray(result)) for (const entry of result as IDataObject[]) output.push({ json: entry, pairedItem: { item: index } });
