@@ -25,6 +25,7 @@ export async function unipileMethod(
   path: string,
   body?: IDataObject,
   qs?: IDataObject,
+  encoding?: "arraybuffer",
 ): Promise<any> {
   return this.helpers.httpRequestWithAuthentication.call(this, "unipileApi", {
     method,
@@ -32,7 +33,8 @@ export async function unipileMethod(
     url: `/${encodeURIComponent(accountId)}${path}`,
     body,
     qs: qs && Object.keys(qs).length ? qs : undefined,
-    json: true,
+    arrayFormat: "repeat",
+    ...(encoding ? { encoding } : { json: true }),
   });
 }
 
@@ -50,6 +52,7 @@ export async function unipileControlPlane(
     url: path,
     body,
     qs: qs && Object.keys(qs).length ? qs : undefined,
+    arrayFormat: "repeat",
     json: true,
   });
 }

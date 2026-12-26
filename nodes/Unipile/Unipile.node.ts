@@ -2,11 +2,14 @@ import type {
   IDataObject,
   IExecuteFunctions,
   INodeExecutionData,
+  INodeProperties,
   INodeType,
   INodeTypeDescription,
 } from "n8n-workflow";
 import { NodeConnectionTypes, NodeOperationError } from "n8n-workflow";
 import { compact, parseJson, unipileAnyEndpoint, unipileControlPlane, unipileMethod } from "./GenericFunctions";
+import { EXTENSIONS, ROUTES } from "./routes";
+import { needsAccount, operationOptions, parameters, recipients, requestPath, RESOURCES, routeFields } from "./parameters";
 
 const show = (resource: string, operation?: string) => ({ show: { resource: [resource], ...(operation ? { operation: [operation] } : {}) } });
 
@@ -59,7 +62,7 @@ export class Unipile implements INodeType {
     group: ["transform"],
     version: 1,
     subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-    description: "LinkedIn (Classic, Sales Navigator, Recruiter), WhatsApp, Instagram, Telegram, Email and Calendar through the Unipile API v2",
+    description: "Messaging, social, search, email, calendar and account operations through the Unipile API v2",
     defaults: { name: "Unipile" },
     inputs: [NodeConnectionTypes.Main],
     outputs: [NodeConnectionTypes.Main],
@@ -72,6 +75,7 @@ export class Unipile implements INodeType {
         type: "options",
         noDataExpression: true,
         options: [
+          ...RESOURCES.map(({ name, value }) => ({ name, value })),
           { name: "Account", value: "account" },
           { name: "Any Endpoint", value: "anyEndpoint" },
           { name: "Calendar", value: "calendar" },
@@ -79,7 +83,7 @@ export class Unipile implements INodeType {
           { name: "LinkedIn Classic", value: "linkedinClassic" },
           { name: "LinkedIn Recruiter", value: "linkedinRecruiter" },
           { name: "LinkedIn Sales Navigator", value: "linkedinSalesNavigator" },
-          { name: "Messaging (WhatsApp, Instagram, Telegram, LinkedIn)", value: "messaging" },
+          { name: "Messaging", value: "messaging" },
           { name: "Post", value: "post" },
         ],
         default: "linkedinClassic",
@@ -95,6 +99,7 @@ export class Unipile implements INodeType {
         options: [
           { name: "List Accounts", value: "list", action: "List connected accounts", description: "Every account reachable with this API key, with its unipile_account_id" },
           { name: "Get Account", value: "get", action: "Get one account", description: "Status, provider and identifier of one connected account" },
+          ...operationOptions("account"),
         ],
         default: "list",
       },
@@ -122,6 +127,7 @@ export class Unipile implements INodeType {
           { name: "Search People", value: "searchPeople", action: 'Search people', description: "Classic LinkedIn people search — keywords and provider filter IDs" },
           { name: "Search Posts", value: "searchPosts", action: 'Search posts' },
           { name: "Send Invitation", value: "sendInvitation", action: "Send a connection request" },
+          ...operationOptions("linkedinClassic"),
         ],
         default: "getProfile",
       },
@@ -149,6 +155,7 @@ export class Unipile implements INodeType {
           { name: "Get Search Parameters", value: "getSearchParameters", action: "Resolve a sales navigator search filter" },
           { name: "Search From URL", value: "searchFromUrl", action: "Run a sales navigator search from a url", description: "Paste a Sales Navigator search results URL the user already built" },
           { name: "Search People", value: "searchPeople", action: 'Search leads', description: "Requires a Sales Navigator seat on the connected account" },
+          ...operationOptions("linkedinSalesNavigator"),
         ],
         default: "searchPeople",
       },
@@ -170,6 +177,7 @@ export class Unipile implements INodeType {
           { name: "Get Search Parameters", value: "getSearchParameters", action: "Resolve a recruiter search filter" },
           { name: "Search Candidates", value: "searchPeople", action: 'Search candidates', description: "Get profile / search talent as a Recruiter seat — requires a Recruiter contract on the connected account" },
           { name: "Search From URL", value: "searchFromUrl", action: "Run a recruiter search from a url", description: "Paste a Recruiter search results URL the user already built" },
+          ...operationOptions("linkedinRecruiter"),
         ],
         default: "searchPeople",
       },
@@ -195,6 +203,7 @@ export class Unipile implements INodeType {
           { name: "List Messages", value: "listMessages", action: "List messages of a chat" },
           { name: "Send Message", value: "sendMessage", action: "Send a message in an existing chat" },
           { name: "Start Chat", value: "startChat", action: 'Start a chat and send a message', description: "Creates the chat if it doesn't exist yet, from provider user ID(s)" },
+          ...operationOptions("messaging"),
         ],
         default: "sendMessage",
       },
@@ -204,7 +213,7 @@ export class Unipile implements INodeType {
       { displayName: "Target Chat ID", name: "targetChatId", type: "string", default: "", required: true, description: "Chat to forward the message into", displayOptions: show("messaging", "forwardMessage") },
       { displayName: "Reaction", name: "reaction", type: "string", default: "👍", required: true, displayOptions: show("messaging", "addReaction") },
       { displayName: "Recipient Provider User ID(s)", name: "usersIds", type: "string", default: "", required: true, description: "Stable provider user ID (from a profile/contact resolver), comma-separated for a group; never a display name or phone in plain text", displayOptions: show("messaging", "startChat") },
-      { displayName: "Text", name: "text", type: "string", default: "", required: true, typeOptions: { rows: 4 }, displayOptions: { show: { resource: ["messaging"], operation: ["sendMessage", "startChat"] } } },
+      { displayName: "Text", name: "text", type: "string", default: "", description: "Leave empty for attachments or a chat without a first message where supported", typeOptions: { rows: 4 }, displayOptions: { show: { resource: ["messaging"], operation: ["sendMessage", "startChat"] } } },
       { displayName: "Limit", name: "limit", type: "number", description: 'Max number of results to return', default: 50, typeOptions: { minValue: 1, maxValue: 250 }, displayOptions: show("messaging", "listChats") },
 
       // ---- Email ----
@@ -223,6 +232,7 @@ export class Unipile implements INodeType {
           { name: "Mark as Read", value: "markRead", action: "Mark an email as read" },
           { name: "Mark as Unread", value: "markUnread", action: "Mark an email as unread" },
           { name: "Send Email", value: "send", action: "Send an email" },
+          ...operationOptions("email"),
         ],
         default: "list",
       },
@@ -237,7 +247,7 @@ export class Unipile implements INodeType {
       { displayName: "Subject", name: "subject", type: "string", default: "", displayOptions: show("email", "send") },
       { displayName: "Plain Text", name: "plainText", type: "string", default: "", typeOptions: { rows: 6 }, displayOptions: show("email", "send") },
       { displayName: "HTML", name: "html", type: "string", default: "", typeOptions: { rows: 6 }, displayOptions: show("email", "send") },
-      { displayName: "Reply To Message ID", name: "replyToMessageId", type: "string", default: "", description: "Provider email ID (Gmail/Outlook) or RFC822 Message-ID (IMAP) being answered", displayOptions: show("email", "send") },
+      { displayName: "Reply To Message ID", name: "replyToMessageId", type: "string", default: "", description: "Legacy reply identifier. For new workflows use Reply To Provider ID under Additional Fields.", displayOptions: show("email", "send") },
 
       // ---- Calendar ----
       accountIdField("calendar"),
@@ -283,12 +293,25 @@ export class Unipile implements INodeType {
           { name: "Create Post", value: "create", action: "Publish a post" },
           { name: "Get Post", value: "get", action: "Get one post" },
           { name: "List Comments", value: "listComments", action: 'List comments on a post' },
+          ...operationOptions("post"),
         ],
         default: "create",
       },
       { displayName: "Post ID", name: "postId", type: "string", default: "", required: true, displayOptions: { show: { resource: ["post"], operation: ["get", "comment", "listComments", "addReaction"] } } },
       { displayName: "Text", name: "text", type: "string", default: "", required: true, typeOptions: { rows: 4 }, displayOptions: { show: { resource: ["post"], operation: ["create", "comment"] } } },
-      { displayName: "Reaction", name: "reaction", type: "options", options: [{ name: "Celebrate", value: "celebrate" }, { name: "Funny", value: "funny" }, { name: "Insightful", value: "insightful" }, { name: "Like", value: "like" }, { name: "Love", value: "love" }, { name: "Support", value: "support" }], default: "like", displayOptions: show("post", "addReaction") },
+      { displayName: "Reaction", name: "reaction", type: "options", options: [
+        ...["angry", "care", "haha", "like", "love", "sad", "wow"].map(reaction => ({ name: "Facebook " + reaction, value: "facebook_" + reaction })),
+        { name: "Celebrate", value: "celebrate" }, { name: "Funny", value: "funny" }, { name: "Insightful", value: "insightful" }, { name: "Like", value: "like" }, { name: "Love", value: "love" }, { name: "Support", value: "support" }], default: "like", displayOptions: show("post", "addReaction") },
+
+      ...RESOURCES.flatMap(({ value, initial }): INodeProperties[] => [
+        ...(needsAccount(value) ? [accountIdField(value)] : []),
+        {
+          displayName: "Operation", name: "operation", type: "options", noDataExpression: true,
+          required: true, displayOptions: show(value), default: initial,
+          options: initial ? operationOptions(value) : [{ name: "Select an Operation", value: "" }, ...operationOptions(value)],
+        },
+      ]),
+      ...routeFields,
 
       // ---- Any Endpoint ----
       { displayName: "Method", name: "anyMethod", type: "options", options: ["GET", "POST", "PATCH", "PUT", "DELETE"].map((m) => ({ name: m, value: m })), default: "GET", displayOptions: show("anyEndpoint") },
@@ -305,31 +328,49 @@ export class Unipile implements INodeType {
     const operation = resource === "anyEndpoint" ? "" : this.getNodeParameter("operation", 0);
     const str = (name: string, index: number) => String(this.getNodeParameter(name, index, "") ?? "").trim();
     const addresses = (value: string) => value.split(",").map((e) => e.trim()).filter(Boolean).map((email) => ({ email }));
-    const ids = (value: string) => value.split(",").map((v) => v.trim()).filter(Boolean);
+    const matches = (entry: { resource: string; operation: string }) => entry.resource === resource && entry.operation === operation;
+    const route = ROUTES.find(matches);
+    const spec = route ?? EXTENSIONS.find(matches);
 
     for (let index = 0; index < items.length; index++) {
       try {
         let result: unknown;
-        const needsAccount = resource !== "account" && resource !== "anyEndpoint";
-        const accountId = needsAccount ? str("accountId", index) : "";
-        if (needsAccount && !accountId) throw new Error("Provide an account ID");
+        const scoped = needsAccount(resource);
+        const accountId = scoped ? str("accountId", index) : "";
+        if (scoped && (!accountId || accountId === "." || accountId === "..")) throw new Error("Provide a valid account ID");
+
+        const { query, body: additional } = parameters(this, index, spec);
 
         const filters = () => parseJson.call(this, this.getNodeParameter("filters", index, "{}"), "Additional Filters");
         const keywords = () => compact({ keywords: str("keywords", index) });
 
-        if (resource === "account") {
-          if (operation === "list") result = await unipileControlPlane.call(this, "GET", "/accounts");
+        if (route) {
+          const path = requestPath(this, index, route);
+          if (route.operation === "getChatPicture") {
+            const image = await unipileMethod.call(this, route.method, accountId, path, undefined, undefined, "arraybuffer");
+            const data = await this.helpers.prepareBinaryData(image);
+            output.push({ json: {}, binary: { data }, pairedItem: { item: index } });
+            continue;
+          }
+
+          const body = route.body ? additional : undefined;
+          result = scoped
+            ? await unipileMethod.call(this, route.method, accountId, path, body, query)
+            : await unipileControlPlane.call(this, route.method, path, body, query);
+          if (result === "" || result == null) result = {};
+        } else if (resource === "account") {
+          if (operation === "list") result = await unipileControlPlane.call(this, "GET", "/accounts", undefined, query);
           else if (operation === "get") result = await unipileControlPlane.call(this, "GET", `/accounts/${encodeURIComponent(str("getAccountId", index))}`);
           else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "linkedinClassic") {
           if (operation === "getProfile") result = await unipileMethod.call(this, "GET", accountId, `/users/${encodeURIComponent(str("userId", index))}`);
           else if (operation === "searchPeople") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/search/people", { ...keywords(), ...filters() });
           else if (operation === "searchCompanies") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/search/companies", { ...keywords(), ...filters() });
-          else if (operation === "searchJobs") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/search/jobs", { ...keywords(), ...filters() });
+          else if (operation === "searchJobs") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/search/jobs", { ...keywords(), ...filters() }, query);
           else if (operation === "searchPosts") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/search/posts", { ...keywords(), ...filters() });
-          else if (operation === "getSearchParameters") result = await unipileMethod.call(this, "GET", accountId, "/linkedin/search/parameters", undefined, compact({ type: str("parameterType", index), keywords: str("parameterQuery", index) }));
+          else if (operation === "getSearchParameters") result = await unipileMethod.call(this, "GET", accountId, "/linkedin/search/parameters", undefined, compact({ ...query, type: str("parameterType", index), keywords: str("parameterQuery", index) }));
           else if (operation === "getCompanyProfile") result = await unipileMethod.call(this, "GET", accountId, `/linkedin/company/${encodeURIComponent(str("companyId", index))}`);
-          else if (operation === "sendInvitation") result = await unipileMethod.call(this, "POST", accountId, "/users/me/relation-requests", compact({ user_id: str("inviteUserId", index), message: str("inviteMessage", index) }));
+          else if (operation === "sendInvitation") result = await unipileMethod.call(this, "POST", accountId, "/users/me/relation-requests", compact({ ...additional, user_id: str("inviteUserId", index), message: str("inviteMessage", index) }));
           else if (operation === "listInvitations") result = await unipileMethod.call(this, "GET", accountId, "/users/me/relation-requests", undefined, { type: str("invitationType", index) || "received" });
           else if (operation === "acceptInvitation") result = await unipileMethod.call(this, "POST", accountId, `/users/me/relation-requests/${encodeURIComponent(str("requestId", index))}/accept`);
           else if (operation === "listRelations") result = await unipileMethod.call(this, "GET", accountId, `/users/${encodeURIComponent(str("relationsUserId", index) || "me")}/relations`);
@@ -337,26 +378,24 @@ export class Unipile implements INodeType {
           else if (operation === "listContracts") result = await unipileMethod.call(this, "GET", accountId, "/linkedin/contracts");
           else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "linkedinSalesNavigator") {
-          if (operation === "searchPeople") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/sales-navigator/search/people", { ...keywords(), ...filters() });
-          else if (operation === "searchFromUrl") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/sales-navigator/search", { url: str("searchUrl", index) });
-          else if (operation === "getSearchParameters") result = await unipileMethod.call(this, "GET", accountId, "/linkedin/sales-navigator/search/parameters", undefined, compact({ type: str("parameterType", index), keywords: str("parameterQuery", index) }));
+          if (operation === "searchPeople") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/sales-navigator/search/people", { ...keywords(), ...filters() }, query);
+          else if (operation === "searchFromUrl") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/sales-navigator/search", { url: str("searchUrl", index) }, query);
+          else if (operation === "getSearchParameters") result = await unipileMethod.call(this, "GET", accountId, "/linkedin/sales-navigator/search/parameters", undefined, compact({ ...query, type: str("parameterType", index), keywords: str("parameterQuery", index) }));
           else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "linkedinRecruiter") {
           if (operation === "searchPeople") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/recruiter/search/people", { ...keywords(), ...filters() });
           else if (operation === "searchFromUrl") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/recruiter/search", { url: str("searchUrl", index) });
-          else if (operation === "getSearchParameters") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/recruiter/search/parameters", compact({ source: "SEARCH", type: str("parameterType", index), keywords: str("parameterQuery", index) }));
+          else if (operation === "getSearchParameters") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/recruiter/search/parameters", compact({ source: "SEARCH", ...additional, type: str("parameterType", index), keywords: str("parameterQuery", index) }), query);
           else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "messaging") {
           if (operation === "listChats") result = await unipileMethod.call(this, "GET", accountId, "/chats", undefined, { limit: this.getNodeParameter("limit", index, 50) });
           else if (operation === "getChat") result = await unipileMethod.call(this, "GET", accountId, `/chats/${encodeURIComponent(str("chatId", index))}`);
           else if (operation === "listMessages") result = await unipileMethod.call(this, "GET", accountId, `/chats/${encodeURIComponent(str("chatId", index))}/messages`);
-          else if (operation === "sendMessage") result = await unipileMethod.call(this, "POST", accountId, `/chats/${encodeURIComponent(str("chatId", index))}/messages/send`, { text: str("text", index) });
+          else if (operation === "sendMessage") result = await unipileMethod.call(this, "POST", accountId, `/chats/${encodeURIComponent(str("chatId", index))}/messages/send`, { ...additional, text: str("text", index) });
           else if (operation === "startChat") {
-            const recipients = ids(str("usersIds", index));
-            if (!recipients.length) throw new Error("Provide at least one recipient ID");
-
             result = await unipileMethod.call(this, "POST", accountId, "/chats/send", {
-              users_ids: recipients.length === 1 ? recipients[0] : recipients,
+              ...additional,
+              users_ids: recipients(str("usersIds", index)),
               text: str("text", index),
             });
           } else if (operation === "forwardMessage") result = await unipileMethod.call(this, "POST", accountId, `/chats/${encodeURIComponent(str("chatId", index))}/messages/${encodeURIComponent(str("messageId", index))}/forward`, { chat_id: str("targetChatId", index) });
@@ -369,7 +408,7 @@ export class Unipile implements INodeType {
           else if (operation === "get") result = await unipileMethod.call(this, "GET", accountId, `/emails/${encodeURIComponent(str("emailId", index))}`);
           else if (operation === "markRead") result = await unipileMethod.call(this, "POST", accountId, `/emails/${encodeURIComponent(str("emailId", index))}/read`);
           else if (operation === "markUnread") result = await unipileMethod.call(this, "POST", accountId, `/emails/${encodeURIComponent(str("emailId", index))}/unread`);
-          else if (operation === "send") result = await unipileMethod.call(this, "POST", accountId, "/emails/send", compact({ to: addresses(str("to", index)), cc: addresses(str("cc", index)), bcc: addresses(str("bcc", index)), subject: str("subject", index), plain_text: str("plainText", index), html: str("html", index), reply_to_message_id: str("replyToMessageId", index) }));
+          else if (operation === "send") result = await unipileMethod.call(this, "POST", accountId, "/emails/send", compact({ ...additional, to: addresses(str("to", index)), cc: addresses(str("cc", index)), bcc: addresses(str("bcc", index)), subject: str("subject", index), plain_text: str("plainText", index), html: str("html", index), reply_to_message_id: str("replyToMessageId", index) }));
           else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "calendar") {
           if (operation === "listCalendars") result = await unipileMethod.call(this, "GET", accountId, "/calendars");
@@ -401,11 +440,11 @@ export class Unipile implements INodeType {
             result = await unipileMethod.call(this, "POST", accountId, `/calendars/${encodeURIComponent(str("calendarId", index))}/events/${encodeURIComponent(str("eventId", index))}/rsvp`, { status });
           } else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "post") {
-          if (operation === "create") result = await unipileMethod.call(this, "POST", accountId, "/posts", { text: str("text", index) });
+          if (operation === "create") result = await unipileMethod.call(this, "POST", accountId, "/posts", { ...additional, text: str("text", index) });
           else if (operation === "get") result = await unipileMethod.call(this, "GET", accountId, `/posts/${encodeURIComponent(str("postId", index))}`);
-          else if (operation === "comment") result = await unipileMethod.call(this, "POST", accountId, `/posts/${encodeURIComponent(str("postId", index))}/comments`, { text: str("text", index) });
+          else if (operation === "comment") result = await unipileMethod.call(this, "POST", accountId, `/posts/${encodeURIComponent(str("postId", index))}/comments`, { ...additional, text: str("text", index) });
           else if (operation === "listComments") result = await unipileMethod.call(this, "GET", accountId, `/posts/${encodeURIComponent(str("postId", index))}/comments`);
-          else if (operation === "addReaction") result = await unipileMethod.call(this, "POST", accountId, `/posts/${encodeURIComponent(str("postId", index))}/reactions`, { reaction: str("reaction", index) });
+          else if (operation === "addReaction") result = await unipileMethod.call(this, "POST", accountId, `/posts/${encodeURIComponent(str("postId", index))}/reactions`, { ...additional, reaction: str("reaction", index) });
           else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "anyEndpoint") {
           result = await unipileAnyEndpoint.call(
