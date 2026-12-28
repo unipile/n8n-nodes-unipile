@@ -109,10 +109,10 @@ function fields(spec: Parameters | Route): INodeProperties[] {
   const options: INodeProperties[] = [];
   for (const [name, field] of Object.entries({ ...spec.query, ...spec.body })) {
     const input = property(name, field, operation);
-    if (required.includes(name)) {
+    if (required.includes(name) && name !== "text") {
       // A required boolean changes state (pin, star or admin). Require an explicit choice.
       const control = field === "boolean" ? property(name, ["true", "false"], operation) : input;
-      result.push({ ...control, name: "input_" + name, required: name !== "text", displayOptions });
+      result.push({ ...control, name: "input_" + name, required: true, displayOptions });
     } else {
       options.push(input);
     }
@@ -206,7 +206,7 @@ function readValue(name: string, field: Field, value: IDataObject[string]) {
   return value;
 }
 
-function isCollection(value: unknown): value is IDataObject {
+export function isCollection(value: unknown): value is IDataObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -259,7 +259,9 @@ export function parameters(context: IExecuteFunctions, index: number, spec?: Par
   function collect(target: IDataObject, fields: Record<string, Field> = {}) {
     for (const [name, field] of Object.entries(fields)) {
       const mandatory = required.includes(name);
-      const value = mandatory ? context.getNodeParameter("input_" + name, index, "") : selected[name];
+      const value = mandatory && name === "text"
+        ? selected.text ?? context.getNodeParameter("input_text", index, "")
+        : mandatory ? context.getNodeParameter("input_" + name, index, "") : selected[name];
       // An omitted PATCH field keeps the old value. An explicit empty string clears it.
       const clearable = (operation === "updateUserProfile" && name === "bio") ||
         (operation === "updateCommunity" && name === "description");

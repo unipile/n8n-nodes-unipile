@@ -46,7 +46,10 @@ Methods operations take an **Account ID** (`unipile_account_id` from List Accoun
 
 ### Request fields
 
-- Use **Additional Fields** for optional parameters. To paginate a supported search, map the previous response cursor into **Cursor**. The node sends it in the query, separately from search filters.
+- Use **Additional Options** or **Additional Fields** for optional parameters. When editing an older workflow, check the collection before saving. Existing top-level values are read when present.
+- For **Any Endpoint**, add query and body parameters by name and select a type for each. For example, set `limit` to Number with value `20`. Use the same controls for LinkedIn search filters.
+- For calendar events, enter ISO dates or timestamps. Select **Additional Options** to set location, timezone, attendees or recurrence. **Update Event** sends only the selected changes.
+- To paginate a supported search, map the previous response cursor into **Cursor**. The node sends it in the query, separately from search filters.
 - Supply nested settings as v2 JSON in the named field. For example, **Send Invitation → Specifics** accepts `{"linkedin":{"user_email":"person@example.com"}}`. **Attachments** takes a JSON array. **Get a Chat Picture** returns binary data in `data`.
 - **Start Chat from Inbox** accepts a single recipient ID or comma-separated group IDs, like **Start Chat**. For **Add a Chat to a Community**, supply either an existing chat ID or a new chat name.
 - Use protected expressions for credentials, checkpoint secrets, device sessions and proxy configurations. Masking a workflow field does not encrypt its stored value. Prefer hosted auth links where possible.

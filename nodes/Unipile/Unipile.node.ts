@@ -9,7 +9,7 @@ import type {
 import { NodeConnectionTypes, NodeOperationError } from "n8n-workflow";
 import { compact, parseJson, unipileAnyEndpoint, unipileControlPlane, unipileMethod } from "./GenericFunctions";
 import { EXTENSIONS, ROUTES } from "./routes";
-import { needsAccount, operationOptions, parameters, recipients, requestPath, RESOURCES, routeFields, webhookFields, WEBHOOK_OUTPUTS } from "./parameters";
+import { isCollection, needsAccount, operationOptions, parameters, recipients, requestPath, RESOURCES, routeFields, webhookFields, WEBHOOK_OUTPUTS } from "./parameters";
 
 const show = (resource: string, operation?: string) => ({ show: { resource: [resource], ...(operation ? { operation: [operation] } : {}) } });
 
@@ -23,22 +23,99 @@ const accountIdField = (resource: string) => ({
   displayOptions: { show: { resource: [resource] } },
 });
 
-const keywordsField = (resource: string, operations: string[]) => ({
-  displayName: "Keywords",
-  name: "keywords",
-  type: "string" as const,
-  default: "",
-  displayOptions: { show: { resource: [resource], operation: operations } },
-});
+function additionalOptions(resource: string, operation: string[], options: INodeProperties[]): INodeProperties {
+  return {
+    displayName: "Additional Options", name: "additionalOptions", type: "collection",
+    placeholder: "Add Option", default: {}, options,
+    displayOptions: { show: { resource: [resource], operation } },
+  };
+}
 
-const filtersField = (resource: string, operations: string[]) => ({
-  displayName: "Additional Filters (JSON)",
-  name: "filters",
-  type: "json" as const,
-  default: "{}",
-  description: "Provider filter object merged into the request body, e.g. company/location/seniority IDs. Resolve human names to IDs first with \"Get Search Parameters\".",
-  displayOptions: { show: { resource: [resource], operation: operations } },
-});
+function textOption(displayName: string, name: string): INodeProperties {
+  return { displayName, name, type: "string", default: "" };
+}
+
+function choice(displayName: string, name: string, values: string[]): INodeProperties {
+  return {
+    displayName, name, type: "options", default: values[0],
+    options: values.map(value => ({ name: value, value })),
+  };
+}
+
+function eventOptions(operation: string): INodeProperties {
+  return additionalOptions("calendar", [operation], [
+    ...(operation === "updateEvent" ? [
+      textOption("Title", "title"), textOption("Start (ISO 8601)", "start"), textOption("End (ISO 8601)", "end"),
+    ] : []),
+    { ...textOption("Attendee Emails", "attendees"), description: "Comma-separated email addresses" },
+    textOption("Body", "body"),
+    textOption("Location", "location"),
+    textOption("Timezone", "timezone"),
+    textOption("Background Color", "background_color"),
+    choice("Transparency", "transparency", ["opaque", "transparent"]),
+    choice("Visibility", "visibility", ["private", "public"]),
+    choice("Notify", "notify", ["none", "externalOnly", "all"]),
+    { displayName: "Hide Attendee List", name: "is_attendees_list_hidden", type: "boolean", default: false },
+    { ...textOption("Recurrence", "recurrence"), description: "One recurrence rule per line", typeOptions: { rows: 3 } },
+  ]);
+}
+
+function parameterRows(displayName: string, name: string): INodeProperties {
+  return {
+    displayName, name, type: "fixedCollection", default: {}, placeholder: "Add Parameter",
+    typeOptions: { multipleValues: true },
+    options: [{
+      displayName: "Parameter", name: "parameters",
+      values: [
+        { ...textOption("Name", "key"), required: true },
+        choice("Type", "kind", ["string", "number", "boolean", "null", "string list", "object", "array"]),
+        { ...textOption("Value", "value"), displayOptions: { show: { kind: ["string", "string list", "object", "array"] } } },
+        { displayName: "Value", name: "numericValue", type: "number", default: 0, displayOptions: { show: { kind: ["number"] } } },
+        { displayName: "Value", name: "booleanValue", type: "boolean", default: false, displayOptions: { show: { kind: ["boolean"] } } },
+      ],
+    }],
+    description: "Use comma-separated values for string lists and expressions returning objects or arrays for nested values",
+  };
+}
+
+function searchOptions(resource: string, operations: string[]): INodeProperties {
+  return additionalOptions(resource, operations, [textOption("Keywords", "keywords"), parameterRows("Filters", "filterRows")]);
+}
+
+function readRows(input: unknown): IDataObject {
+  const result: IDataObject = {};
+  if (!isCollection(input) || !Array.isArray(input.parameters)) return result;
+  for (const row of input.parameters) {
+    if (!isCollection(row)) throw new Error("Invalid parameter");
+    const key = String(row.key ?? "").trim();
+    if (!key || key in result) throw new Error("Provide a unique parameter name");
+    const value = row.value;
+    const raw = String(value ?? "").trim();
+    switch (row.kind) {
+      case "string": result[key] = String(value ?? ""); break;
+      case "number":
+        if (typeof row.numericValue !== "number" || !Number.isFinite(row.numericValue)) throw new Error(key + " must be a number");
+        result[key] = row.numericValue;
+        break;
+      case "boolean":
+        if (typeof row.booleanValue !== "boolean") throw new Error(key + " must be true or false");
+        result[key] = row.booleanValue;
+        break;
+      case "null": result[key] = null; break;
+      case "string list": result[key] = raw.split(",").map(item => item.trim()).filter(Boolean); break;
+      case "object":
+        if (!isCollection(value)) throw new Error(key + " requires an object expression");
+        result[key] = value;
+        break;
+      case "array":
+        if (!Array.isArray(value)) throw new Error(key + " requires an array expression");
+        result[key] = value;
+        break;
+      default: throw new Error("Select a parameter type");
+    }
+  }
+  return result;
+}
 
 function normalizeEventTimes(body: IDataObject): IDataObject {
   for (const key of ["start", "end"]) {
@@ -83,7 +160,7 @@ export class Unipile implements INodeType {
     properties: [
       {
         displayName: "Resource",
-        name: "resource",
+        name: "resource", required: true,
         type: "options",
         noDataExpression: true,
         options: [
@@ -104,7 +181,7 @@ export class Unipile implements INodeType {
       // ---- Account (control plane, no account_id field) ----
       {
         displayName: "Operation",
-        name: "operation",
+        name: "operation", required: true,
         type: "options",
         noDataExpression: true,
         displayOptions: show("account"),
@@ -121,7 +198,7 @@ export class Unipile implements INodeType {
       accountIdField("linkedinClassic"),
       {
         displayName: "Operation",
-        name: "operation",
+        name: "operation", required: true,
         type: "options",
         noDataExpression: true,
         displayOptions: show("linkedinClassic"),
@@ -145,21 +222,29 @@ export class Unipile implements INodeType {
       },
       { displayName: "Profile ID or Public Identifier", name: "userId", type: "string", default: "", required: true, placeholder: "john-doe, or ACoAA…", description: "The part after /in/ in the profile URL, or a stable provider user ID returned by a previous call", displayOptions: show("linkedinClassic", "getProfile") },
       { displayName: "Company ID or Identifier", name: "companyId", type: "string", default: "", required: true, displayOptions: show("linkedinClassic", "getCompanyProfile") },
-      keywordsField("linkedinClassic", ["searchPeople", "searchCompanies", "searchJobs", "searchPosts"]),
-      filtersField("linkedinClassic", ["searchPeople", "searchCompanies", "searchJobs", "searchPosts"]),
+      searchOptions("linkedinClassic", ["searchPeople", "searchCompanies", "searchJobs", "searchPosts"]),
+
       { displayName: "Parameter Type", name: "parameterType", type: "string", default: "LOCATION", description: 'E.g. LOCATION, COMPANY, INDUSTRY, SCHOOL — see the Unipile LinkedIn search parameters reference.', required: true, displayOptions: show("linkedinClassic", "getSearchParameters") },
-      { displayName: "Query", name: "parameterQuery", type: "string", default: "", description: "Free-text to resolve, e.g. a company name", displayOptions: show("linkedinClassic", "getSearchParameters") },
-      { displayName: "Type", name: "invitationType", type: "options", options: [{ name: "Received", value: "received" }, { name: "Sent", value: "sent" }], default: "received", displayOptions: show("linkedinClassic", "listInvitations") },
+      additionalOptions("linkedinClassic", ["getSearchParameters"], [
+        { displayName: "Query", name: "parameterQuery", type: "string", default: "", description: "Free-text to resolve, e.g. a company name" },
+      ]),
+      additionalOptions("linkedinClassic", ["listInvitations"], [
+        { displayName: "Type", name: "invitationType", type: "options", options: [{ name: "Received", value: "received" }, { name: "Sent", value: "sent" }], default: "received" },
+      ]),
       { displayName: "Request ID", name: "requestId", type: "string", default: "", required: true, description: 'ID of the request, from List Invitations (received)', displayOptions: show("linkedinClassic", "acceptInvitation") },
-      { displayName: "User ID", name: "relationsUserId", type: "string", default: "me", description: "Leave as \"me\" for the connected account's own relations", displayOptions: show("linkedinClassic", "listRelations") },
+      additionalOptions("linkedinClassic", ["listRelations"], [
+        { displayName: "User ID", name: "relationsUserId", type: "string", default: "me", description: "Leave as \"me\" for the connected account's own relations" },
+      ]),
       { displayName: "Recipient User ID", name: "inviteUserId", type: "string", default: "", required: true, description: "Stable provider user ID returned by Get Profile / Search People, never a URL or a name", displayOptions: show("linkedinClassic", "sendInvitation") },
-      { displayName: "Message", name: "inviteMessage", type: "string", default: "", typeOptions: { rows: 3 }, displayOptions: show("linkedinClassic", "sendInvitation") },
+      additionalOptions("linkedinClassic", ["sendInvitation"], [
+        { displayName: "Message", name: "inviteMessage", type: "string", default: "", typeOptions: { rows: 3 } },
+      ]),
 
       // ---- LinkedIn Sales Navigator ----
       accountIdField("linkedinSalesNavigator"),
       {
         displayName: "Operation",
-        name: "operation",
+        name: "operation", required: true,
         type: "options",
         noDataExpression: true,
         displayOptions: show("linkedinSalesNavigator"),
@@ -171,17 +256,19 @@ export class Unipile implements INodeType {
         ],
         default: "searchPeople",
       },
-      keywordsField("linkedinSalesNavigator", ["searchPeople"]),
-      filtersField("linkedinSalesNavigator", ["searchPeople"]),
+      searchOptions("linkedinSalesNavigator", ["searchPeople"]),
+
       { displayName: "Search URL", name: "searchUrl", type: "string", default: "", required: true, displayOptions: show("linkedinSalesNavigator", "searchFromUrl") },
       { displayName: "Parameter Type", name: "parameterType", type: "string", default: "LOCATION", required: true, displayOptions: show("linkedinSalesNavigator", "getSearchParameters") },
-      { displayName: "Query", name: "parameterQuery", type: "string", default: "", displayOptions: show("linkedinSalesNavigator", "getSearchParameters") },
+      additionalOptions("linkedinSalesNavigator", ["getSearchParameters"], [
+        { displayName: "Query", name: "parameterQuery", type: "string", default: "" },
+      ]),
 
       // ---- LinkedIn Recruiter ----
       accountIdField("linkedinRecruiter"),
       {
         displayName: "Operation",
-        name: "operation",
+        name: "operation", required: true,
         type: "options",
         noDataExpression: true,
         displayOptions: show("linkedinRecruiter"),
@@ -193,17 +280,19 @@ export class Unipile implements INodeType {
         ],
         default: "searchPeople",
       },
-      keywordsField("linkedinRecruiter", ["searchPeople"]),
-      filtersField("linkedinRecruiter", ["searchPeople"]),
+      searchOptions("linkedinRecruiter", ["searchPeople"]),
+
       { displayName: "Search URL", name: "searchUrl", type: "string", default: "", required: true, displayOptions: show("linkedinRecruiter", "searchFromUrl") },
       { displayName: "Parameter Type", name: "parameterType", type: "string", default: "LOCATION", required: true, displayOptions: show("linkedinRecruiter", "getSearchParameters") },
-      { displayName: "Query", name: "parameterQuery", type: "string", default: "", displayOptions: show("linkedinRecruiter", "getSearchParameters") },
+      additionalOptions("linkedinRecruiter", ["getSearchParameters"], [
+        { displayName: "Query", name: "parameterQuery", type: "string", default: "" },
+      ]),
 
       // ---- Messaging ----
       accountIdField("messaging"),
       {
         displayName: "Operation",
-        name: "operation",
+        name: "operation", required: true,
         type: "options",
         noDataExpression: true,
         displayOptions: show("messaging"),
@@ -225,14 +314,18 @@ export class Unipile implements INodeType {
       { displayName: "Target Chat ID", name: "targetChatId", type: "string", default: "", required: true, description: "Chat to forward the message into", displayOptions: show("messaging", "forwardMessage") },
       { displayName: "Reaction", name: "reaction", type: "string", default: "👍", required: true, displayOptions: show("messaging", "addReaction") },
       { displayName: "Recipient Provider User ID(s)", name: "usersIds", type: "string", default: "", required: true, description: "Stable provider user ID (from a profile/contact resolver), comma-separated for a group; never a display name or phone in plain text", displayOptions: show("messaging", "startChat") },
-      { displayName: "Text", name: "text", type: "string", default: "", description: "Leave empty for attachments or a chat without a first message where supported", typeOptions: { rows: 4 }, displayOptions: { show: { resource: ["messaging"], operation: ["sendMessage", "startChat"] } } },
-      { displayName: "Limit", name: "limit", type: "number", description: 'Max number of results to return', default: 50, typeOptions: { minValue: 1, maxValue: 250 }, displayOptions: show("messaging", "listChats") },
+      additionalOptions("messaging", ["sendMessage", "startChat"], [
+        { displayName: "Text", name: "text", type: "string", default: "", description: "Leave empty for attachments or a chat without a first message where supported", typeOptions: { rows: 4 } },
+      ]),
+      additionalOptions("messaging", ["listChats"], [
+        { displayName: "Limit", name: "limit", type: "number", description: 'Max number of results to return', default: 50, typeOptions: { minValue: 1, maxValue: 250 } },
+      ]),
 
       // ---- Email ----
       accountIdField("email"),
       {
         displayName: "Operation",
-        name: "operation",
+        name: "operation", required: true,
         type: "options",
         noDataExpression: true,
         displayOptions: show("email"),
@@ -248,24 +341,28 @@ export class Unipile implements INodeType {
         ],
         default: "list",
       },
-      { displayName: "Limit", name: "limit", type: "number", description: 'Max number of results to return', default: 50, typeOptions: { minValue: 1, maxValue: 250 }, displayOptions: { show: { resource: ["email"], operation: ["list", "listFolderEmails"] } } },
+      additionalOptions("email", ["list", "listFolderEmails"], [
+        { displayName: "Limit", name: "limit", type: "number", description: 'Max number of results to return', default: 50, typeOptions: { minValue: 1, maxValue: 250 } },
+      ]),
       { displayName: "Folder ID", name: "folderId", type: "string", default: "", required: true, description: 'ID of the folder, from List Folders; never a folder display name', displayOptions: show("email", "listFolderEmails") },
       { displayName: "Email ID", name: "emailId", type: "string", default: "", required: true, displayOptions: show("email", "get") },
       { displayName: "Email ID", name: "emailId", type: "string", default: "", required: true, displayOptions: show("email", "markRead") },
       { displayName: "Email ID", name: "emailId", type: "string", default: "", required: true, displayOptions: show("email", "markUnread") },
       { displayName: "To", name: "to", type: "string", default: "", required: true, description: "Comma-separated addresses", displayOptions: show("email", "send") },
-      { displayName: "CC", name: "cc", type: "string", default: "", displayOptions: show("email", "send") },
-      { displayName: "BCC", name: "bcc", type: "string", default: "", displayOptions: show("email", "send") },
-      { displayName: "Subject", name: "subject", type: "string", default: "", displayOptions: show("email", "send") },
-      { displayName: "Plain Text", name: "plainText", type: "string", default: "", typeOptions: { rows: 6 }, displayOptions: show("email", "send") },
-      { displayName: "HTML", name: "html", type: "string", default: "", typeOptions: { rows: 6 }, displayOptions: show("email", "send") },
-      { displayName: "Reply To Message ID", name: "replyToMessageId", type: "string", default: "", description: "Legacy reply identifier. For new workflows use Reply To Provider ID under Additional Fields.", displayOptions: show("email", "send") },
+      additionalOptions("email", ["send"], [
+        { displayName: "CC", name: "cc", type: "string", default: "" },
+        { displayName: "BCC", name: "bcc", type: "string", default: "" },
+        { displayName: "Subject", name: "subject", type: "string", default: "" },
+        { displayName: "Plain Text", name: "plainText", type: "string", default: "", typeOptions: { rows: 6 } },
+        { displayName: "HTML", name: "html", type: "string", default: "", typeOptions: { rows: 6 } },
+        { displayName: "Reply To Message ID", name: "replyToMessageId", type: "string", default: "", description: "Legacy reply identifier. For new workflows use Reply To Provider ID under Additional Fields." },
+      ]),
 
       // ---- Calendar ----
       accountIdField("calendar"),
       {
         displayName: "Operation",
-        name: "operation",
+        name: "operation", required: true,
         type: "options",
         noDataExpression: true,
         displayOptions: show("calendar"),
@@ -282,20 +379,24 @@ export class Unipile implements INodeType {
       },
       { displayName: "Calendar ID", name: "calendarId", type: "string", default: "", required: true, description: 'ID of the calendar, from List Calendars; never a calendar display name', displayOptions: { show: { resource: ["calendar"], operation: ["getCalendar", "listEvents", "createEvent", "updateEvent", "deleteEvent", "rsvpEvent"] } } },
       { displayName: "Event ID", name: "eventId", type: "string", default: "", required: true, displayOptions: { show: { resource: ["calendar"], operation: ["updateEvent", "deleteEvent", "rsvpEvent"] } } },
-      { displayName: "Start (ISO 8601)", name: "start", type: "string", default: "", displayOptions: show("calendar", "listEvents") },
-      { displayName: "End (ISO 8601)", name: "end", type: "string", default: "", displayOptions: show("calendar", "listEvents") },
+      additionalOptions("calendar", ["listEvents"], [
+        { displayName: "Start (ISO 8601)", name: "start", type: "string", default: "" },
+        { displayName: "End (ISO 8601)", name: "end", type: "string", default: "" },
+      ]),
+
       { displayName: "Title", name: "title", type: "string", default: "", required: true, displayOptions: show("calendar", "createEvent") },
       { displayName: "Start (ISO 8601)", name: "eventStart", type: "string", default: "", required: true, displayOptions: show("calendar", "createEvent") },
       { displayName: "End (ISO 8601)", name: "eventEnd", type: "string", default: "", required: true, displayOptions: show("calendar", "createEvent") },
-      { displayName: "Attendee Emails", name: "attendees", type: "string", default: "", description: "Comma-separated", displayOptions: show("calendar", "createEvent") },
-      { displayName: "Fields (JSON)", name: "eventFields", type: "json", default: "{}", description: "Event fields such as location, body or timezone. Start and end accept ISO strings or v2 timing objects and override the form values.", displayOptions: { show: { resource: ["calendar"], operation: ["createEvent", "updateEvent"] } } },
+      eventOptions("createEvent"),
+      eventOptions("updateEvent"),
+
       { displayName: "Response", name: "rsvpStatus", type: "options", options: [{ name: "Select a Response", value: "" }, { name: "Yes", value: "yes" }, { name: "Maybe", value: "maybe" }, { name: "No", value: "no" }], default: "", required: true, displayOptions: show("calendar", "rsvpEvent") },
 
       // ---- Post ----
       accountIdField("post"),
       {
         displayName: "Operation",
-        name: "operation",
+        name: "operation", required: true,
         type: "options",
         noDataExpression: true,
         displayOptions: show("post"),
@@ -310,11 +411,13 @@ export class Unipile implements INodeType {
         default: "create",
       },
       { displayName: "Post ID", name: "postId", type: "string", default: "", required: true, displayOptions: { show: { resource: ["post"], operation: ["get", "comment", "listComments", "addReaction"] } } },
-      { displayName: "Text", name: "text", type: "string", default: "", typeOptions: { rows: 4 }, description: "Leave empty to repost using Quoted Post ID", displayOptions: show("post", "create") },
+      additionalOptions("post", ["create"], [
+        { displayName: "Text", name: "text", type: "string", default: "", typeOptions: { rows: 4 }, description: "Leave empty to repost using Quoted Post ID" },
+      ]),
       { displayName: "Text", name: "text", type: "string", default: "", required: true, typeOptions: { rows: 4 }, displayOptions: show("post", "comment") },
       { displayName: "Reaction", name: "reaction", type: "options", options: [
         ...["angry", "care", "haha", "like", "love", "sad", "wow"].map(reaction => ({ name: "Facebook " + reaction, value: "facebook_" + reaction })),
-        { name: "Celebrate", value: "celebrate" }, { name: "Funny", value: "funny" }, { name: "Insightful", value: "insightful" }, { name: "Like", value: "like" }, { name: "Love", value: "love" }, { name: "Support", value: "support" }], default: "like", displayOptions: show("post", "addReaction") },
+        { name: "Celebrate", value: "celebrate" }, { name: "Funny", value: "funny" }, { name: "Insightful", value: "insightful" }, { name: "Like", value: "like" }, { name: "Love", value: "love" }, { name: "Support", value: "support" }], required: true, default: "like", displayOptions: show("post", "addReaction") },
 
       ...RESOURCES.flatMap(({ value, initial }): INodeProperties[] => [
         ...(needsAccount(value) ? [accountIdField(value)] : []),
@@ -328,10 +431,14 @@ export class Unipile implements INodeType {
       ...routeFields,
 
       // ---- Any Endpoint ----
-      { displayName: "Method", name: "anyMethod", type: "options", options: ["GET", "POST", "PATCH", "PUT", "DELETE"].map((m) => ({ name: m, value: m })), default: "GET", displayOptions: show("anyEndpoint") },
+      { displayName: "Method", name: "anyMethod", type: "options", options: ["GET", "POST", "PATCH", "PUT", "DELETE"].map((m) => ({ name: m, value: m })), required: true, default: "GET", displayOptions: show("anyEndpoint") },
       { displayName: "Path", name: "anyPath", type: "string", default: "", required: true, placeholder: "/{account_id}/linkedin/recruiter/applicants/{applicant_id}", description: "Path relative to the API base https://api.unipile.com/v2, including any {account_id}. Use Search/Get Endpoint on the Unipile MCP, or the developer docs, to find it.", displayOptions: show("anyEndpoint") },
-      { displayName: "Query (JSON)", name: "anyQuery", type: "json", default: "{}", displayOptions: show("anyEndpoint") },
-      { displayName: "Body (JSON)", name: "anyBody", type: "json", default: "{}", displayOptions: show("anyEndpoint") },
+      {
+        displayName: "Additional Options", name: "additionalOptions", type: "collection",
+        default: {}, placeholder: "Add Option", displayOptions: show("anyEndpoint"),
+        options: [parameterRows("Query", "queryRows"), parameterRows("Body", "bodyRows")],
+      },
+
     ],
   };
 
@@ -340,7 +447,7 @@ export class Unipile implements INodeType {
     const output: INodeExecutionData[] = [];
     const resource = this.getNodeParameter("resource", 0) as string;
     const operation = resource === "anyEndpoint" ? "" : this.getNodeParameter("operation", 0);
-    const str = (name: string, index: number) => String(this.getNodeParameter(name, index, "") ?? "").trim();
+
     const addresses = (value: string) => value.split(",").map((e) => e.trim()).filter(Boolean).map((email) => ({ email }));
     const matches = (entry: { resource: string; operation: string }) => entry.resource === resource && entry.operation === operation;
     const route = ROUTES.find(matches);
@@ -349,13 +456,19 @@ export class Unipile implements INodeType {
     for (let index = 0; index < items.length; index++) {
       try {
         let result: unknown;
+        const selected = this.getNodeParameter("additionalOptions", index, {});
+        const options: IDataObject = isCollection(selected) ? selected : {};
+        // Workflows saved before the collection was introduced use top-level parameters.
+        const str = (name: string, item: number) => String(options[name] ?? this.getNodeParameter(name, item, "") ?? "").trim();
+        const limit = () => options.limit ?? this.getNodeParameter("limit", index, 50);
+
         const scoped = needsAccount(resource);
         const accountId = scoped ? str("accountId", index) : "";
         if (scoped && (!accountId || accountId === "." || accountId === "..")) throw new Error("Provide a valid account ID");
 
         const { query, body: additional } = parameters(this, index, spec);
 
-        const filters = () => parseJson.call(this, this.getNodeParameter("filters", index, "{}"), "Additional Filters");
+        const filters = () => options.filterRows ? readRows(options.filterRows) : parseJson.call(this, this.getNodeParameter("filters", index, "{}"), "Additional Filters");
         const keywords = () => compact({ keywords: str("keywords", index) });
 
         if (route) {
@@ -402,7 +515,7 @@ export class Unipile implements INodeType {
           else if (operation === "getSearchParameters") result = await unipileMethod.call(this, "POST", accountId, "/linkedin/recruiter/search/parameters", compact({ source: "SEARCH", ...additional, type: str("parameterType", index), keywords: str("parameterQuery", index) }), query);
           else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "messaging") {
-          if (operation === "listChats") result = await unipileMethod.call(this, "GET", accountId, "/chats", undefined, { limit: this.getNodeParameter("limit", index, 50) });
+          if (operation === "listChats") result = await unipileMethod.call(this, "GET", accountId, "/chats", undefined, { limit: limit() });
           else if (operation === "getChat") result = await unipileMethod.call(this, "GET", accountId, `/chats/${encodeURIComponent(str("chatId", index))}`);
           else if (operation === "listMessages") result = await unipileMethod.call(this, "GET", accountId, `/chats/${encodeURIComponent(str("chatId", index))}/messages`);
           else if (operation === "sendMessage") result = await unipileMethod.call(this, "POST", accountId, `/chats/${encodeURIComponent(str("chatId", index))}/messages/send`, { ...additional, text: str("text", index) });
@@ -416,8 +529,8 @@ export class Unipile implements INodeType {
           else if (operation === "addReaction") result = await unipileMethod.call(this, "POST", accountId, `/chats/${encodeURIComponent(str("chatId", index))}/messages/${encodeURIComponent(str("messageId", index))}/reactions`, { reaction: str("reaction", index) });
           else throw new Error(`Unsupported operation: ${operation}`);
         } else if (resource === "email") {
-          if (operation === "list") result = await unipileMethod.call(this, "GET", accountId, "/emails", undefined, { limit: this.getNodeParameter("limit", index, 20) });
-          else if (operation === "listFolderEmails") result = await unipileMethod.call(this, "GET", accountId, `/folders/${encodeURIComponent(str("folderId", index))}/emails`, undefined, { limit: this.getNodeParameter("limit", index, 20) });
+          if (operation === "list") result = await unipileMethod.call(this, "GET", accountId, "/emails", undefined, { limit: limit() });
+          else if (operation === "listFolderEmails") result = await unipileMethod.call(this, "GET", accountId, `/folders/${encodeURIComponent(str("folderId", index))}/emails`, undefined, { limit: limit() });
           else if (operation === "listFolders") result = await unipileMethod.call(this, "GET", accountId, "/folders");
           else if (operation === "get") result = await unipileMethod.call(this, "GET", accountId, `/emails/${encodeURIComponent(str("emailId", index))}`);
           else if (operation === "markRead") result = await unipileMethod.call(this, "POST", accountId, `/emails/${encodeURIComponent(str("emailId", index))}/read`);
@@ -430,7 +543,14 @@ export class Unipile implements INodeType {
           else if (operation === "listEvents") result = await unipileMethod.call(this, "GET", accountId, `/calendars/${encodeURIComponent(str("calendarId", index))}/events`, undefined, compact({ start: str("start", index), end: str("end", index) }));
           else if (operation === "createEvent" || operation === "updateEvent") {
             const path = `/calendars/${encodeURIComponent(str("calendarId", index))}/events`;
-            const fields = parseJson.call(this, this.getNodeParameter("eventFields", index, "{}"), "Fields");
+            const fields: IDataObject = {
+              ...parseJson.call(this, this.getNodeParameter("eventFields", index, "{}"), "Fields"),
+              ...options,
+            };
+            if (typeof fields.attendees === "string") fields.attendees = addresses(fields.attendees);
+            if (typeof fields.recurrence === "string") {
+              fields.recurrence = fields.recurrence.split(/\r?\n/).map(rule => rule.trim()).filter(Boolean);
+            }
             if (operation === "createEvent") {
               const body = normalizeEventTimes({
                 title: str("title", index),
@@ -441,6 +561,7 @@ export class Unipile implements INodeType {
               });
               result = await unipileMethod.call(this, "POST", accountId, path, body);
             } else {
+              if (!Object.keys(fields).length) throw new Error("Select at least one event field to update");
               const eventId = encodeURIComponent(str("eventId", index));
               result = await unipileMethod.call(this, "PATCH", accountId, `${path}/${eventId}`, normalizeEventTimes({ ...fields }));
             }
@@ -471,8 +592,8 @@ export class Unipile implements INodeType {
             this,
             this.getNodeParameter("anyMethod", index, "GET") as any,
             str("anyPath", index),
-            parseJson.call(this, this.getNodeParameter("anyBody", index, "{}"), "Body"),
-            parseJson.call(this, this.getNodeParameter("anyQuery", index, "{}"), "Query"),
+            options.bodyRows ? readRows(options.bodyRows) : parseJson.call(this, this.getNodeParameter("anyBody", index, "{}"), "Body"),
+            options.queryRows ? readRows(options.queryRows) : parseJson.call(this, this.getNodeParameter("anyQuery", index, "{}"), "Query"),
           );
         } else {
           throw new Error(`Unsupported resource: ${resource}`);
