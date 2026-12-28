@@ -9,7 +9,8 @@ import type {
 import { NodeConnectionTypes, NodeOperationError } from "n8n-workflow";
 import { compact, parseJson, unipileAnyEndpoint, unipileControlPlane, unipileMethod } from "./GenericFunctions";
 import { EXTENSIONS, ROUTES } from "./routes";
-import { isCollection, needsAccount, operationOptions, parameters, recipients, requestPath, RESOURCES, routeFields, WEBHOOK_OUTPUTS } from "./parameters";
+import { choice, isCollection, parameterRows, readRows, textOption } from "./structured";
+import { needsAccount, operationOptions, parameters, recipients, requestPath, RESOURCES, routeFields, WEBHOOK_OUTPUTS } from "./parameters";
 
 const show = (resource: string, operation?: string) => ({ show: { resource: [resource], ...(operation ? { operation: [operation] } : {}) } });
 
@@ -55,17 +56,6 @@ function legacyObject(displayName: string, name: string, displayOptions: INodePr
   return { displayName, name, type: "json", default: "{}", displayOptions };
 }
 
-function textOption(displayName: string, name: string): INodeProperties {
-  return { displayName, name, type: "string", default: "" };
-}
-
-function choice(displayName: string, name: string, values: string[]): INodeProperties {
-  return {
-    displayName, name, type: "options", default: values[0],
-    options: values.map(value => ({ name: value, value })),
-  };
-}
-
 const signingSecrets: INodeProperties = {
   displayName: "Include Webhook Signing Secrets", name: "includeSigningSecrets", type: "boolean", default: false,
   noDataExpression: true,
@@ -108,62 +98,8 @@ function eventFields(operation: string): INodeProperties[] {
   ];
 }
 
-function parameterRows(displayName: string, name: string): INodeProperties {
-  return {
-    displayName, name, type: "fixedCollection", default: {}, placeholder: "Add Parameter",
-    typeOptions: { multipleValues: true },
-    options: [{
-      displayName: "Parameter", name: "parameters",
-      values: [
-        { ...textOption("Name", "key"), required: true },
-        choice("Type", "kind", ["string", "number", "boolean", "null", "string list", "object", "array"]),
-        { ...textOption("Value", "value"), displayOptions: { show: { kind: ["string", "string list", "object", "array"] } } },
-        { displayName: "Value", name: "numericValue", type: "number", default: 0, displayOptions: { show: { kind: ["number"] } } },
-        { displayName: "Value", name: "booleanValue", type: "boolean", default: false, displayOptions: { show: { kind: ["boolean"] } } },
-      ],
-    }],
-    description: "Use comma-separated values for string lists and expressions returning objects or arrays for nested values",
-  };
-}
-
 function searchOptions(resource: string, operations: string[]): INodeProperties[] {
   return additionalOptions(resource, operations, [textOption("Keywords", "keywords"), parameterRows("Filters", "filterRows")]);
-}
-
-function readRows(input: unknown): IDataObject {
-  const result: IDataObject = {};
-  if (input === undefined || (isCollection(input) && !Object.keys(input).length)) return result;
-  if (!isCollection(input) || !Array.isArray(input.parameters)) throw new Error("Invalid parameter collection");
-  for (const row of input.parameters) {
-    if (!isCollection(row)) throw new Error("Invalid parameter");
-    const key = String(row.key ?? "").trim();
-    if (!key || key in result) throw new Error("Provide a unique parameter name");
-    const value = row.value;
-    const raw = String(value ?? "").trim();
-    switch (row.kind) {
-      case "string": result[key] = String(value ?? ""); break;
-      case "number":
-        if (typeof row.numericValue !== "number" || !Number.isFinite(row.numericValue)) throw new Error(key + " must be a number");
-        result[key] = row.numericValue;
-        break;
-      case "boolean":
-        if (typeof row.booleanValue !== "boolean") throw new Error(key + " must be true or false");
-        result[key] = row.booleanValue;
-        break;
-      case "null": result[key] = null; break;
-      case "string list": result[key] = raw.split(",").map(item => item.trim()).filter(Boolean); break;
-      case "object":
-        if (!isCollection(value)) throw new Error(key + " requires an object expression");
-        result[key] = value;
-        break;
-      case "array":
-        if (!Array.isArray(value)) throw new Error(key + " requires an array expression");
-        result[key] = value;
-        break;
-      default: throw new Error("Select a parameter type");
-    }
-  }
-  return result;
 }
 
 function normalizeEventTimes(body: IDataObject): IDataObject {

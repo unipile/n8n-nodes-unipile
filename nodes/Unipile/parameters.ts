@@ -1,3 +1,4 @@
+import { isCollection, structuredInput, structuredValue } from "./structured";
 import type { IDataObject, IExecuteFunctions, INodeProperties, INodePropertyOptions } from "n8n-workflow";
 import { EXTENSIONS, ROUTES, type Field, type Parameters, type Route } from "./routes";
 
@@ -31,21 +32,18 @@ const hints: Record<string, string> = {
   reply_to_provider_id: "Original email ID returned by the provider. Takes precedence over Reply To Message ID.",
   users_ids: "One provider ID for a direct chat, or comma-separated IDs for a group",
   disappearing_messages_timer: "Retention in seconds, or off to disable. Available values depend on the provider.",
-  muted_until: "JSON date string or boolean",
   chat_id: "Existing group chat to link. Leave empty when creating a new chat by name.",
   date_range: "Number of days to include",
   quoted_post_id: "Leave Text empty to repost this post without a comment",
-  account_ids: "Nonempty JSON array of account IDs. To include every account, use All Accounts instead.",
-  spotlights: "JSON array of Recruiter spotlight filters supported by this talent pool",
+  account_ids: "Nonempty list of account IDs. To include every account, use All Accounts instead.",
+  spotlights: "List of Recruiter spotlight filters supported by this talent pool",
   cursor: "Pagination token from the previous response",
-  attachments: "JSON array of v2 attachments. Use content, filename and content_type for files. Supported messages also accept send_mode and metadata.waveform.",
   config: "Provider configuration as JSON. Auth links accept provider keys including facebook and google_messages.",
   device_session: "Google Messages session as JSON. Use a protected expression.",
   allow_country_fallback: "Whether the proxy may use a different country when the requested country is unavailable",
-  trigger_events: "Array of webhook event names, for example [\"email.update\"]",
-  providers: 'A JSON string such as "*" or an array of provider names',
+  trigger_events: "Webhook event names, for example email.update",
   revoke_mcp_access: "Whether to revoke MCP access for users assigned to this scope when deleting it",
-  expected_account_ids: "JSON array of current account IDs for the concurrency check",
+  expected_account_ids: "List of current account IDs for the concurrency check",
   credential: "Secret for the selected checkpoint option. Use a protected expression.",
   credentials: "Provider credentials as JSON. Use a protected expression and avoid storing secrets in workflows.",
 };
@@ -83,17 +81,11 @@ function property(name: string, field: Field, operation: string): INodePropertie
   }
   if (field === "boolean") return { ...base, type: "boolean", default: false };
   if (field === "number") return { ...base, type: "number", default: name === "limit" ? 10 : 0 };
-  if (field === "json" || field === "array" || field === "secretJson") {
-    const secret = field === "secretJson";
-    return {
-      ...base,
-      displayName: base.displayName + (field === "array" ? " (JSON Array)" : " (JSON)"),
-      type: secret ? "string" : "json",
-      default: "",
-      typeOptions: secret ? { password: true } : {},
-    };
+  if (field === "json" || field === "array") {
+    const input = structuredInput(name, base.displayName, field === "array", operation);
+    return { ...input, description: base.description ?? input.description };
   }
-  return { ...base, type: "string", default: "", typeOptions: { password: field === "secret" } };
+  return { ...base, type: "string", default: "", typeOptions: { password: field === "secret" || field === "secretJson" } };
 }
 
 function fields(spec: Parameters | Route): INodeProperties[] {
@@ -163,6 +155,14 @@ function readValue(name: string, field: Field, value: IDataObject[string]) {
   if (field === "recipients") return recipients(String(value));
   if (field === "timer" && /^\d+$/.test(String(value))) return Number(value);
   if (field === "array" || field === "json" || field === "secretJson") {
+    if (field !== "secretJson" && isCollection(value)) return structuredValue(name, value, field === "array");
+    if (name === "muted_until" && typeof value === "string" && !["true", "false"].includes(value)) return value;
+    if (name === "providers" && typeof value === "string") {
+      if (value === "*") return value;
+      const providers = value.split(",").map(item => item.trim()).filter(Boolean);
+      if (!providers.length) throw new Error("Provide at least one provider");
+      return providers;
+    }
     let parsed: IDataObject[string] = value;
     if (typeof value === "string") {
       try {
@@ -175,10 +175,6 @@ function readValue(name: string, field: Field, value: IDataObject[string]) {
     return parsed;
   }
   return value;
-}
-
-export function isCollection(value: unknown): value is IDataObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function applyWebhookTargets(
@@ -244,7 +240,9 @@ export function parameters(context: IExecuteFunctions, index: number, spec: Para
         if (mandatory) throw new Error("Provide " + title(name));
         continue;
       }
-      target[name] = readValue(name, field, value);
+      const parsed = readValue(name, field, value);
+      if (mandatory && Array.isArray(parsed) && !parsed.length) throw new Error("Provide " + title(name));
+      target[name] = parsed;
     }
   }
 
