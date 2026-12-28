@@ -9,7 +9,7 @@ import type {
 import { NodeConnectionTypes, NodeOperationError } from "n8n-workflow";
 import { compact, parseJson, unipileAnyEndpoint, unipileControlPlane, unipileMethod } from "./GenericFunctions";
 import { EXTENSIONS, ROUTES } from "./routes";
-import { isCollection, needsAccount, operationOptions, parameters, recipients, requestPath, RESOURCES, routeFields, webhookFields, WEBHOOK_OUTPUTS } from "./parameters";
+import { isCollection, needsAccount, operationOptions, parameters, recipients, requestPath, RESOURCES, routeFields, WEBHOOK_OUTPUTS } from "./parameters";
 
 const show = (resource: string, operation?: string) => ({ show: { resource: [resource], ...(operation ? { operation: [operation] } : {}) } });
 
@@ -41,6 +41,30 @@ function choice(displayName: string, name: string, values: string[]): INodePrope
     options: values.map(value => ({ name: value, value })),
   };
 }
+
+const signingSecrets: INodeProperties = {
+  displayName: "Include Webhook Signing Secrets", name: "includeSigningSecrets", type: "boolean", default: false,
+  noDataExpression: true,
+  description: "Whether to expose webhook signing secrets to downstream nodes and execution history",
+};
+
+const [replayAll, useKeyScope, allAccounts]: INodeProperties[] = [
+  {
+    displayName: "Replay to All Eligible Endpoints", name: "replayAll", type: "boolean", default: false,
+    noDataExpression: true,
+    description: "Whether to replay to every matching application endpoint. Otherwise provide Endpoint ID in Additional Fields.",
+  },
+  {
+    displayName: "Use API Key Scope", name: "useKeyScope", type: "boolean", default: false,
+    noDataExpression: true,
+    description: "Whether to use the key's own scope or the entire application for a service key. Otherwise provide Account Scope ID.",
+  },
+  {
+    displayName: "All Accounts", name: "allAccounts", type: "boolean", default: false,
+    noDataExpression: true,
+    description: "Whether to include all current and future accounts in this scope or application. Otherwise provide Account IDs on creation or omit on update to keep the selection.",
+  },
+];
 
 function eventOptions(operation: string): INodeProperties {
   return additionalOptions("calendar", [operation], [
@@ -427,7 +451,10 @@ export class Unipile implements INodeType {
           options: initial ? operationOptions(value) : [{ name: "Select an Operation", value: "" }, ...operationOptions(value)],
         },
       ]),
-      ...webhookFields,
+      additionalOptions("webhook", ["replayWebhookEvent"], [replayAll]),
+      additionalOptions("webhook", ["createWebhookEndpoint"], [useKeyScope, allAccounts, signingSecrets]),
+      additionalOptions("webhook", ["updateWebhookEndpoint"], [allAccounts, signingSecrets]),
+      additionalOptions("webhook", ["listWebhookEndpoints"], [signingSecrets]),
       ...routeFields,
 
       // ---- Any Endpoint ----
@@ -436,7 +463,7 @@ export class Unipile implements INodeType {
       {
         displayName: "Additional Options", name: "additionalOptions", type: "collection",
         default: {}, placeholder: "Add Option", displayOptions: show("anyEndpoint"),
-        options: [parameterRows("Query", "queryRows"), parameterRows("Body", "bodyRows")],
+        options: [parameterRows("Query", "queryRows"), parameterRows("Body", "bodyRows"), signingSecrets],
       },
 
     ],
@@ -466,7 +493,7 @@ export class Unipile implements INodeType {
         const accountId = scoped ? str("accountId", index) : "";
         if (scoped && (!accountId || accountId === "." || accountId === "..")) throw new Error("Provide a valid account ID");
 
-        const { query, body: additional } = parameters(this, index, spec);
+        const { query, body: additional } = parameters(this, index, spec, options);
 
         const filters = () => options.filterRows ? readRows(options.filterRows) : parseJson.call(this, this.getNodeParameter("filters", index, "{}"), "Additional Filters");
         const keywords = () => compact({ keywords: str("keywords", index) });
@@ -603,7 +630,7 @@ export class Unipile implements INodeType {
         const rawEndpoint = resource === "anyEndpoint" && result && typeof result === "object" && "object" in result &&
           (result.object === "WebhookEndpoint" || result.object === "WebhookEndpoints");
         if ((rawEndpoint || (route && WEBHOOK_OUTPUTS.includes(route.operation))) &&
-            this.getNodeParameter("includeSigningSecrets", index, false) !== true) {
+            options.includeSigningSecrets !== true) {
           result = withoutSigningSecrets(result);
         }
 

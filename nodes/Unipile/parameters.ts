@@ -133,35 +133,6 @@ function fields(spec: Parameters | Route): INodeProperties[] {
 
 export const WEBHOOK_OUTPUTS = ["createWebhookEndpoint", "updateWebhookEndpoint", "listWebhookEndpoints"];
 
-const signingSecrets: INodeProperties = {
-  displayName: "Include Webhook Signing Secrets", name: "includeSigningSecrets", type: "boolean", default: false,
-  noDataExpression: true,
-  description: "Whether to expose webhook signing secrets to downstream nodes and execution history",
-};
-
-export const webhookFields: INodeProperties[] = [
-  {
-    displayName: "Replay to All Eligible Endpoints", name: "replayAll", type: "boolean", default: false,
-    noDataExpression: true,
-    description: "Whether to replay to every matching application endpoint. Otherwise provide Endpoint ID in Additional Fields.",
-    displayOptions: { show: { resource: ["webhook"], operation: ["replayWebhookEvent"] } },
-  },
-  {
-    displayName: "Use API Key Scope", name: "useKeyScope", type: "boolean", default: false,
-    noDataExpression: true,
-    description: "Whether to use the key's own scope or the entire application for a service key. Otherwise provide Account Scope ID.",
-    displayOptions: { show: { resource: ["webhook"], operation: ["createWebhookEndpoint"] } },
-  },
-  {
-    displayName: "All Accounts", name: "allAccounts", type: "boolean", default: false,
-    noDataExpression: true,
-    description: "Whether to include all current and future accounts in this scope or application. Otherwise provide Account IDs on creation or omit on update to keep the selection.",
-    displayOptions: { show: { resource: ["webhook"], operation: ["createWebhookEndpoint", "updateWebhookEndpoint"] } },
-  },
-  { ...signingSecrets, displayOptions: { show: { resource: ["webhook"], operation: WEBHOOK_OUTPUTS } } },
-  { ...signingSecrets, displayOptions: { show: { resource: ["anyEndpoint"] } } },
-];
-
 export const routeFields = [...ROUTES, ...EXTENSIONS].flatMap(fields);
 
 export function requestPath(context: IExecuteFunctions, index: number, route: Route) {
@@ -211,10 +182,10 @@ export function isCollection(value: unknown): value is IDataObject {
 }
 
 function applyWebhookTargets(
-  context: IExecuteFunctions, index: number, operation: string, selected: IDataObject, query: IDataObject, body: IDataObject,
+  options: IDataObject, operation: string, selected: IDataObject, query: IDataObject, body: IDataObject,
 ) {
   function requireTarget(name: string, value: unknown, toggle: string) {
-    if (context.getNodeParameter(toggle, index, false) === true) {
+    if (options[toggle] === true) {
       if (Object.hasOwn(selected, name)) throw new Error("Remove " + title(name) + " when using the broader target");
     } else if (typeof value !== "string" || !value.trim()) {
       throw new Error("Provide " + title(name) + " or explicitly select the broader target");
@@ -236,7 +207,7 @@ function applyWebhookTargets(
   }
 
   const specified = Object.hasOwn(selected, "account_ids");
-  if (context.getNodeParameter("allAccounts", index, false) === true) {
+  if (options.allAccounts === true) {
     if (specified) throw new Error("Remove Account IDs when selecting All Accounts");
     body.account_ids = [];
   } else if (specified || operation === "createWebhookEndpoint") {
@@ -247,7 +218,7 @@ function applyWebhookTargets(
   }
 }
 
-export function parameters(context: IExecuteFunctions, index: number, spec?: Parameters) {
+export function parameters(context: IExecuteFunctions, index: number, spec: Parameters | undefined, options: IDataObject) {
   const query: IDataObject = {};
   const body: IDataObject = {};
   if (!spec) return { query, body };
@@ -279,7 +250,7 @@ export function parameters(context: IExecuteFunctions, index: number, spec?: Par
 
   collect(query, spec.query);
   collect(body, spec.body);
-  if (spec.resource === "webhook") applyWebhookTargets(context, index, operation, selected, query, body);
+  if (spec.resource === "webhook") applyWebhookTargets(options, operation, selected, query, body);
   if (spec.operation === "addCommunityChat" && Boolean(body.chat_id) === Boolean(body.name)) {
     throw new Error("Provide either an existing chat ID or a new chat name");
   }
