@@ -1,4 +1,4 @@
-import type { IDataObject, IExecuteFunctions, INodeProperties } from "n8n-workflow";
+import type { IDataObject, IExecuteFunctions, INodeProperties, INodePropertyOptions } from "n8n-workflow";
 import { EXTENSIONS, ROUTES, type Field, type Parameters, type Route } from "./routes";
 
 export const RESOURCES = [
@@ -19,10 +19,10 @@ export function needsAccount(resource: string) {
   return !["account", "auth", "scope", "webhook", "anyEndpoint"].includes(resource);
 }
 
-export function operationOptions(resource: string) {
-  return ROUTES.filter(route => route.resource === resource).map(({ label, operation, method, path }) => ({
+export function operationOptions(resource: string, existing: INodePropertyOptions[] = []) {
+  return existing.concat(ROUTES.filter(route => route.resource === resource).map(({ label, operation, method, path }) => ({
     name: label, value: operation, action: label, description: method + " " + path,
-  }));
+  })));
 }
 
 const PROFILE_DAYS = [14, 28, 90, 365];
@@ -231,7 +231,7 @@ export function parameters(context: IExecuteFunctions, index: number, spec: Para
     for (const [name, field] of Object.entries(fields)) {
       const mandatory = required.includes(name);
       const value = mandatory && name === "text"
-        ? selected.text ?? context.getNodeParameter("input_text", index, "")
+        ? selected.text ?? ""
         : mandatory ? context.getNodeParameter("input_" + name, index, "") : selected[name];
       // An omitted PATCH field keeps the old value. An explicit empty string clears it.
       const clearable = (operation === "updateUserProfile" && name === "bio") ||

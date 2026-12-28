@@ -237,11 +237,10 @@ export class Unipile implements INodeType {
         type: "options",
         noDataExpression: true,
         displayOptions: show("account"),
-        options: [
+        options: operationOptions("account", [
           { name: "List Accounts", value: "list", action: "List connected accounts", description: "Every account reachable with this API key, with its unipile_account_id" },
           { name: "Get Account", value: "get", action: "Get one account", description: "Status, provider and identifier of one connected account" },
-          ...operationOptions("account"),
-        ],
+        ]),
         default: "list",
       },
       { displayName: "Account ID", name: "getAccountId", type: "string", default: "", required: true, description: 'ID of the account, from List Accounts', displayOptions: show("account", "get") },
@@ -254,7 +253,7 @@ export class Unipile implements INodeType {
         type: "options",
         noDataExpression: true,
         displayOptions: show("linkedinClassic"),
-        options: [
+        options: operationOptions("linkedinClassic", [
           { name: "Accept Invitation", value: "acceptInvitation", action: "Accept a received invitation", description: 'ID of the request, from List Invitations (received)' },
           { name: "Get Company Profile", value: "getCompanyProfile", action: "Get a company profile" },
           { name: "Get InMail Credits", value: "getInmailCredits", action: "Get inmail credits", description: "Remaining InMail balance for this account" },
@@ -268,8 +267,7 @@ export class Unipile implements INodeType {
           { name: "Search People", value: "searchPeople", action: 'Search people', description: "Classic LinkedIn people search — keywords and provider filter IDs" },
           { name: "Search Posts", value: "searchPosts", action: 'Search posts' },
           { name: "Send Invitation", value: "sendInvitation", action: "Send a connection request" },
-          ...operationOptions("linkedinClassic"),
-        ],
+        ]),
         default: "getProfile",
       },
       { displayName: "Profile ID or Public Identifier", name: "userId", type: "string", default: "", required: true, placeholder: "john-doe, or ACoAA…", description: "The part after /in/ in the profile URL, or a stable provider user ID returned by a previous call", displayOptions: show("linkedinClassic", "getProfile") },
@@ -300,12 +298,11 @@ export class Unipile implements INodeType {
         type: "options",
         noDataExpression: true,
         displayOptions: show("linkedinSalesNavigator"),
-        options: [
+        options: operationOptions("linkedinSalesNavigator", [
           { name: "Get Search Parameters", value: "getSearchParameters", action: "Resolve a sales navigator search filter" },
           { name: "Search From URL", value: "searchFromUrl", action: "Run a sales navigator search from a url", description: "Paste a Sales Navigator search results URL the user already built" },
           { name: "Search People", value: "searchPeople", action: 'Search leads', description: "Requires a Sales Navigator seat on the connected account" },
-          ...operationOptions("linkedinSalesNavigator"),
-        ],
+        ]),
         default: "searchPeople",
       },
       ...searchOptions("linkedinSalesNavigator", ["searchPeople"]),
@@ -324,12 +321,11 @@ export class Unipile implements INodeType {
         type: "options",
         noDataExpression: true,
         displayOptions: show("linkedinRecruiter"),
-        options: [
+        options: operationOptions("linkedinRecruiter", [
           { name: "Get Search Parameters", value: "getSearchParameters", action: "Resolve a recruiter search filter" },
           { name: "Search Candidates", value: "searchPeople", action: 'Search candidates', description: "Get profile / search talent as a Recruiter seat — requires a Recruiter contract on the connected account" },
           { name: "Search From URL", value: "searchFromUrl", action: "Run a recruiter search from a url", description: "Paste a Recruiter search results URL the user already built" },
-          ...operationOptions("linkedinRecruiter"),
-        ],
+        ]),
         default: "searchPeople",
       },
       ...searchOptions("linkedinRecruiter", ["searchPeople"]),
@@ -348,7 +344,7 @@ export class Unipile implements INodeType {
         type: "options",
         noDataExpression: true,
         displayOptions: show("messaging"),
-        options: [
+        options: operationOptions("messaging", [
           { name: "Add Reaction", value: "addReaction", action: "React to a message", description: "WhatsApp, Instagram, Telegram or LinkedIn message" },
           { name: "Forward Message", value: "forwardMessage", action: "Forward a message to another chat" },
           { name: "Get Chat", value: "getChat", action: "Get one chat" },
@@ -356,8 +352,7 @@ export class Unipile implements INodeType {
           { name: "List Messages", value: "listMessages", action: "List messages of a chat" },
           { name: "Send Message", value: "sendMessage", action: "Send a message in an existing chat" },
           { name: "Start Chat", value: "startChat", action: 'Start a chat and send a message', description: "Creates the chat if it doesn't exist yet, from provider user ID(s)" },
-          ...operationOptions("messaging"),
-        ],
+        ]),
         default: "sendMessage",
       },
       { displayName: "Chat ID", name: "chatId", type: "string", default: "", required: true, displayOptions: { show: { resource: ["messaging"], operation: ["getChat", "listMessages", "sendMessage", "forwardMessage", "addReaction"] } } },
@@ -381,7 +376,7 @@ export class Unipile implements INodeType {
         type: "options",
         noDataExpression: true,
         displayOptions: show("email"),
-        options: [
+        options: operationOptions("email", [
           { name: "Get Email", value: "get", action: "Read one email" },
           { name: "List Emails", value: "list", action: 'List emails' },
           { name: "List Folder Emails", value: "listFolderEmails", action: "List the emails of one folder" },
@@ -389,8 +384,7 @@ export class Unipile implements INodeType {
           { name: "Mark as Read", value: "markRead", action: "Mark an email as read" },
           { name: "Mark as Unread", value: "markUnread", action: "Mark an email as unread" },
           { name: "Send Email", value: "send", action: "Send an email" },
-          ...operationOptions("email"),
-        ],
+        ]),
         default: "list",
       },
       ...additionalOptions("email", ["list", "listFolderEmails"], [
@@ -452,14 +446,13 @@ export class Unipile implements INodeType {
         type: "options",
         noDataExpression: true,
         displayOptions: show("post"),
-        options: [
+        options: operationOptions("post", [
           { name: "Add Reaction", value: "addReaction", action: "React to a post" },
           { name: "Comment Post", value: "comment", action: "Comment on a post" },
           { name: "Create Post", value: "create", action: "Publish a post" },
           { name: "Get Post", value: "get", action: "Get one post" },
           { name: "List Comments", value: "listComments", action: 'List comments on a post' },
-          ...operationOptions("post"),
-        ],
+        ]),
         default: "create",
       },
       { displayName: "Post ID", name: "postId", type: "string", default: "", required: true, displayOptions: { show: { resource: ["post"], operation: ["get", "comment", "listComments", "addReaction"] } } },
@@ -511,7 +504,8 @@ export class Unipile implements INodeType {
       try {
         let result: unknown;
         const selected = legacy && resource !== "webhook" ? {} : this.getNodeParameter("additionalOptions", index, {});
-        const options: IDataObject = isCollection(selected) ? selected : {};
+        if (!isCollection(selected)) throw new Error("Invalid additional options");
+        const options: IDataObject = selected;
         // Workflows saved before the collection was introduced use top-level parameters.
         const str = (name: string, item: number) => String(this.getNodeParameter(name, item, "") ?? "").trim();
         const optional = (name: string) => legacy ? str(name, index) : String(options[name] ?? "").trim();
