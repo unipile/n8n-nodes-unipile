@@ -167,6 +167,20 @@ function withoutSigningSecrets(value: unknown): unknown {
   return endpoint;
 }
 
+const resourceOptions = [
+  ...RESOURCES.map(({ name, value }) => ({ name, value })),
+  { name: "Account", value: "account" },
+  { name: "Any Endpoint", value: "anyEndpoint" },
+  { name: "Calendar", value: "calendar" },
+  { name: "Email", value: "email" },
+  { name: "LinkedIn Classic", value: "linkedinClassic" },
+  { name: "LinkedIn Recruiter", value: "linkedinRecruiter" },
+  { name: "LinkedIn Sales Navigator", value: "linkedinSalesNavigator" },
+  { name: "Messaging", value: "messaging" },
+  { name: "Post", value: "post" },
+  
+].sort((a, b) => a.name.localeCompare(b.name));
+
 export class Unipile implements INodeType {
   description: INodeTypeDescription = {
     displayName: "Unipile",
@@ -187,18 +201,7 @@ export class Unipile implements INodeType {
         name: "resource", required: true,
         type: "options",
         noDataExpression: true,
-        options: [
-          ...RESOURCES.map(({ name, value }) => ({ name, value })),
-          { name: "Account", value: "account" },
-          { name: "Any Endpoint", value: "anyEndpoint" },
-          { name: "Calendar", value: "calendar" },
-          { name: "Email", value: "email" },
-          { name: "LinkedIn Classic", value: "linkedinClassic" },
-          { name: "LinkedIn Recruiter", value: "linkedinRecruiter" },
-          { name: "LinkedIn Sales Navigator", value: "linkedinSalesNavigator" },
-          { name: "Messaging", value: "messaging" },
-          { name: "Post", value: "post" },
-        ],
+        options: resourceOptions,
         default: "linkedinClassic",
       },
 
