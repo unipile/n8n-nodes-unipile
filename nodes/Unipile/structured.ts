@@ -1,3 +1,4 @@
+import { jsonParse } from "n8n-workflow";
 import type { IDataObject, INodeProperties } from "n8n-workflow";
 
 export function textOption(displayName: string, name: string): INodeProperties {
@@ -51,11 +52,7 @@ export function readRows(input: unknown): IDataObject {
 function rowValue(row: IDataObject, key: string) {
   let value = row.value;
   if ((row.kind === "object" || row.kind === "array") && typeof value === "string") {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      throw new Error(key + " requires a valid " + row.kind);
-    }
+    value = jsonParse<IDataObject[string]>(value, { errorMessage: key + " requires a valid " + row.kind });
   }
   const raw = String(value ?? "").trim();
   switch (row.kind) {

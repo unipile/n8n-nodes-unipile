@@ -1,3 +1,4 @@
+import { jsonParse } from "n8n-workflow";
 import { isCollection, structuredInput, structuredValue } from "./structured";
 import type { IDataObject, IExecuteFunctions, INodeProperties, INodePropertyOptions } from "n8n-workflow";
 import { EXTENSIONS, ROUTES, type Field, type Parameters, type Route } from "./routes";
@@ -165,11 +166,7 @@ function readValue(name: string, field: Field, value: IDataObject[string]) {
     }
     let parsed: IDataObject[string] = value;
     if (typeof value === "string") {
-      try {
-        parsed = JSON.parse(value);
-      } catch {
-        throw new Error(title(name) + " must be valid JSON");
-      }
+      parsed = jsonParse<IDataObject[string]>(value, { errorMessage: title(name) + " must be valid JSON" });
     }
     if (field === "array" && !Array.isArray(parsed)) throw new Error(title(name) + " must be a JSON array");
     return parsed;
