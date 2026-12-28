@@ -7,7 +7,7 @@ export class UnipileApi implements ICredentialType {
   documentationUrl = "https://developer.unipile.com/v2.0/";
   properties: INodeProperties[] = [
     {
-      displayName: "This credential is for the Unipile API v2 (https://api.unipile.com/v2). Create a scoped Account API key in your Unipile dashboard.",
+      displayName: "This credential is for the Unipile API v2 (https://api.unipile.com/v2). Use a scoped key for account workflows. Use a separate service key only for operations that require it.",
       name: "apiVersionNotice",
       type: "notice",
       default: "",
@@ -19,7 +19,7 @@ export class UnipileApi implements ICredentialType {
       typeOptions: { password: true },
       default: "",
       required: true,
-      description: "Unipile API v2 scoped Account API key from your Unipile dashboard. Sent as the X-API-KEY header.",
+      description: "Unipile API v2 key from your Unipile dashboard. Sent as the X-API-KEY header.",
     },
   ];
   authenticate: IAuthenticateGeneric = {

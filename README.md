@@ -1,6 +1,6 @@
 # @unipile/n8n-nodes-unipile
 
-Official n8n community node for the [Unipile API v2](https://developer.unipile.com/v2.0/): LinkedIn (Classic, Sales Navigator, Recruiter), WhatsApp, Instagram, Telegram, Gmail/Outlook/IMAP and Google/Outlook Calendar, without an agent in the loop.
+Official n8n community node for the [Unipile API v2](https://developer.unipile.com/v2.0/): LinkedIn (Classic, Sales Navigator, Recruiter), WhatsApp, Facebook, Instagram, Telegram, Google Messages, Gmail/Outlook/IMAP and Google/Outlook Calendar, without an agent in the loop.
 
 Maintained by Unipile under the [`unipile`](https://github.com/unipile) GitHub organization.
 
@@ -14,23 +14,42 @@ In n8n: **Settings → Community Nodes → Install**, package name `@unipile/n8n
 
 This node uses the Unipile API v2. Add a **Unipile API** credential with a single field:
 
-- **API Key** — a scoped Account API key, created in your Unipile dashboard for the Scope that holds the accounts this workflow may use.
+- **API Key** — use a scoped key for the accounts this workflow needs. Some Core operations, including scope deletion, require a service key. Keep privileged credentials separate from account workflows.
 
 Requests go to `https://api.unipile.com/v2` with the key in the `X-API-KEY` header; the key alone decides which accounts are visible. The credential test calls `GET https://api.unipile.com/v2/accounts`.
 
 ## Resources and operations
 
-- **Account** — List Accounts, Get Account.
-- **LinkedIn Classic** — Get Profile, Search People/Companies/Jobs/Posts, Get Search Parameters (resolve a human filter like a location or company name to the provider ID search expects), Get Company Profile, Send/List/Accept Invitation, List My Relations, Get InMail Credits, List Contracts.
-- **LinkedIn Sales Navigator** — Search People (lead search on a Sales Navigator seat), Search From URL (paste a Sales Navigator results URL), Get Search Parameters.
-- **LinkedIn Recruiter** — Search Candidates (talent search on a Recruiter contract), Search From URL, Get Search Parameters.
-- **Messaging** (WhatsApp, Instagram, Telegram and LinkedIn share the same routes) — List Chats, Get Chat, List Messages, Send Message, Start Chat, Forward Message, Add Reaction.
-- **Email** (Gmail, Outlook, any IMAP mailbox) — List Emails, List Folder Emails, Get Email, Send Email, Mark as Read/Unread, List Folders.
+- **Account** — List, get, update and synchronize accounts.
+- **LinkedIn Classic** — Get Profile, Search People/Companies/Jobs/Posts, Get Search Parameters (resolve a human filter like a location or company name to the provider ID search expects), Get Company Profile, Send/List/Accept Invitation, List My Relations, Get InMail Credits, List Contracts, profile views, company follow invitations and credits, job postings and applicants, poll votes.
+- **LinkedIn Sales Navigator** — Search People (lead search on a Sales Navigator seat), Search From URL (paste a Sales Navigator results URL), Get Search Parameters, company search and lead/account lists.
+- **LinkedIn Recruiter** — Search Candidates (talent search on a Recruiter contract), Search From URL, Get Search Parameters, hiring projects, job postings, applicants, apply starters and session sign-out.
+- **Messaging** (WhatsApp, Instagram, Telegram and LinkedIn share the same routes) — List Chats, Get Chat, List Messages, Send Message, Start Chat, Forward Message, Add Reaction, Start Chat from Inbox, chat updates, invite links, chat pictures, requests, participants, pinning and starring.
+- **Email** (Gmail, Outlook, any IMAP mailbox) — List Emails, List Folder Emails, Get Email, Send Email, Mark as Read/Unread, List Folders, Create Draft and Update Draft.
 - **Calendar** (Google, Outlook) — List Calendars, Get Calendar, List Events, Create/Update/Delete Event, RSVP Event.
-- **Post** — Create Post, Get Post, Comment Post, List Comments, Add Reaction.
-- **Any Endpoint** — method + path + query + body passthrough on `https://api.unipile.com/v2`, for anything not covered above yet (job postings, Recruiter applicants/resumes, hiring projects…). It is the same request you would send from your own code.
+- **Post** — Create Post, Get Post, Comment Post, List Comments, Add Reaction, stories, draft resolution, reposts, replies, comment pinning and reaction management.
+- **Facebook** and **Instagram** — searches for people, pages, posts, reels and hashtags where available.
+- **User** — profile updates, presence, blocking and unblocking.
+- **Group**, **Community** and **Social Event** — members, linked chats, join requests, group posts, social events and invitations. Use Calendar for Google and Outlook appointments.
+- **WhatsApp Channel** — list and retrieve channels and messages, publish a channel message.
+- **Outlook Category** — list, create and delete categories, list category emails.
+- **Authentication**, **Scope** and **Webhook** — auth links, intents and checkpoints, scope deletion, webhook destinations, delivery history and replay.
+- **Any Endpoint** — method + path + query + body passthrough on `https://api.unipile.com/v2`, for anything not covered above yet (for example, resume downloads). It is the same request you would send from your own code.
 
-Every operation other than Account takes an **Account ID** (`unipile_account_id` from List Accounts) — Unipile never guesses which connected account a call runs on.
+Methods operations take an **Account ID** (`unipile_account_id` from List Accounts). Core operations ask for identifiers only where required. Available operations depend on the provider, connected account and API key permissions.
+
+### Webhook delivery
+
+- For replay, enter an Endpoint ID or explicitly enable **Replay to All Eligible Endpoints**.
+- When creating a destination, enter an Account Scope ID or select **Use API Key Scope**. With a service key, this selects the application. Provide a nonempty array of Account IDs or enable **All Accounts** to include current and future accounts. On update, omit both to keep the current selection.
+- Webhook endpoint responses omit signing secrets by default, including standard endpoint responses from **Any Endpoint**. Enable **Include Webhook Signing Secrets** only if downstream nodes and execution history may receive them.
+
+### Request fields
+
+- Use **Additional Fields** for optional parameters. To paginate a supported search, map the previous response cursor into **Cursor**. The node sends it in the query, separately from search filters.
+- Supply nested settings as v2 JSON in the named field. For example, **Send Invitation → Specifics** accepts `{"linkedin":{"user_email":"person@example.com"}}`. **Attachments** takes a JSON array. **Get a Chat Picture** returns binary data in `data`.
+- **Start Chat from Inbox** accepts a single recipient ID or comma-separated group IDs, like **Start Chat**. For **Add a Chat to a Community**, supply either an existing chat ID or a new chat name.
+- Use protected expressions for credentials, checkpoint secrets, device sessions and proxy configurations. Masking a workflow field does not encrypt its stored value. Prefer hosted auth links where possible.
 
 ## Example: LinkedIn Recruiter search wired to a Slack digest
 
