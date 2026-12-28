@@ -6,9 +6,10 @@ export function textOption(displayName: string, name: string): INodeProperties {
 }
 
 export function choice(displayName: string, name: string, values: string[]): INodeProperties {
+  const [initial] = values;
   return {
-    displayName, name, type: "options", default: values[0],
-    options: values.map(value => ({ name: value, value })),
+    displayName, name, type: "options", default: initial,
+    options: values.map(value => ({ name: value || "Provider Default", value })),
   };
 }
 
@@ -79,7 +80,22 @@ export function isCollection(value: unknown): value is IDataObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const ADDRESS_FIELDS = ["from", "to", "cc", "bcc", "reply_to"];
+const STRING_LISTS = ["account_ids", "expected_account_ids", "trigger_events", "co_host_ids", "member_ids", "user_languages"];
+
 export function structuredInput(name: string, label: string, list: boolean, operation: string): INodeProperties {
+  if (ADDRESS_FIELDS.includes(name) || STRING_LISTS.includes(name)) {
+    const address = ADDRESS_FIELDS.includes(name);
+    const values = address
+      ? [{ ...textOption("Email", "email"), required: true }, textOption("Display Name", "display_name")]
+      : [{ ...textOption("Value", "value"), required: true }];
+    return {
+      displayName: label, name, type: "fixedCollection", default: {},
+      placeholder: address ? "Add Address" : "Add Value",
+      typeOptions: { multipleValues: list },
+      options: [{ displayName: address ? "Address" : "Value", name: "parameters", values }],
+    };
+  }
   if (name === "tracking_options") {
     return {
       displayName: label, name, type: "collection", default: {}, placeholder: "Add Tracking Option",
@@ -116,6 +132,21 @@ export function structuredInput(name: string, label: string, list: boolean, oper
 }
 
 export function structuredValue(name: string, value: IDataObject, list: boolean) {
+  if (STRING_LISTS.includes(name)) {
+    return rows(value).map(row => {
+      if (typeof row.value !== "string" || !row.value.trim()) throw new Error("Provide a value for " + name);
+      return row.value.trim();
+    });
+  }
+  if (ADDRESS_FIELDS.includes(name)) {
+    const address = (row: unknown) => {
+      if (!isCollection(row) || typeof row.email !== "string" || !row.email.trim()) throw new Error("Provide an email address");
+      const entry: IDataObject = { email: row.email.trim() };
+      if (row.display_name) entry.display_name = row.display_name;
+      return entry;
+    };
+    return list ? rows(value).map(address) : address(value.parameters);
+  }
   if (name === "tracking_options") return value;
   if (name === "attachments") {
     if (!Array.isArray(value.files) || !value.files.length) throw new Error("Add at least one attachment");

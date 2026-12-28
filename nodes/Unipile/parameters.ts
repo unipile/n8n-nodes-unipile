@@ -110,6 +110,12 @@ function fields(spec: Parameters | Route): INodeProperties[] {
       options.push(input);
     }
   }
+  if (operation === "updateDraft") {
+    options.push({
+      displayName: "Remove All Attachments", name: "removeAttachments", type: "boolean", default: false,
+      description: "Whether to remove every attachment from this draft", noDataExpression: true,
+    });
+  }
   if (options.length) {
     result.push({
       displayName: "Additional Fields",
@@ -218,7 +224,8 @@ export function parameters(context: IExecuteFunctions, index: number, spec: Para
 
   const { operation, required = [] } = spec;
   const optional = context.getNodeParameter("fields_" + operation, index, {});
-  const selected: IDataObject = isCollection(optional) ? optional : {};
+  if (!isCollection(optional)) throw new Error("Invalid additional fields");
+  const selected: IDataObject = optional;
 
   function collect(target: IDataObject, fields: Record<string, Field> = {}) {
     for (const [name, field] of Object.entries(fields)) {
@@ -245,6 +252,10 @@ export function parameters(context: IExecuteFunctions, index: number, spec: Para
 
   collect(query, spec.query);
   collect(body, spec.body);
+  if (operation === "updateDraft" && selected.removeAttachments === true) {
+    if (Object.hasOwn(selected, "attachments")) throw new Error("Choose either replacement files or Remove All Attachments");
+    body.attachments = [];
+  }
   if (spec.resource === "webhook") applyWebhookTargets(options, operation, selected, query, body);
   if (spec.operation === "addCommunityChat" && Boolean(body.chat_id) === Boolean(body.name)) {
     throw new Error("Provide either an existing chat ID or a new chat name");
