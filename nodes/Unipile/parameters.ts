@@ -1,4 +1,6 @@
-import type { IDataObject, IExecuteFunctions, INodeProperties } from "n8n-workflow";
+import { jsonParse } from "n8n-workflow";
+import { isCollection, structuredInput, structuredValue } from "./structured";
+import type { IDataObject, IExecuteFunctions, INodeProperties, INodePropertyOptions } from "n8n-workflow";
 import { EXTENSIONS, ROUTES, type Field, type Parameters, type Route } from "./routes";
 
 export const RESOURCES = [
@@ -19,10 +21,10 @@ export function needsAccount(resource: string) {
   return !["account", "auth", "scope", "webhook", "anyEndpoint"].includes(resource);
 }
 
-export function operationOptions(resource: string) {
-  return ROUTES.filter(route => route.resource === resource).map(({ label, operation, method, path }) => ({
+export function operationOptions(resource: string, existing: INodePropertyOptions[] = []) {
+  return existing.concat(ROUTES.filter(route => route.resource === resource).map(({ label, operation, method, path }) => ({
     name: label, value: operation, action: label, description: method + " " + path,
-  }));
+  })));
 }
 
 const PROFILE_DAYS = [14, 28, 90, 365];
@@ -31,21 +33,18 @@ const hints: Record<string, string> = {
   reply_to_provider_id: "Original email ID returned by the provider. Takes precedence over Reply To Message ID.",
   users_ids: "One provider ID for a direct chat, or comma-separated IDs for a group",
   disappearing_messages_timer: "Retention in seconds, or off to disable. Available values depend on the provider.",
-  muted_until: "JSON date string or boolean",
   chat_id: "Existing group chat to link. Leave empty when creating a new chat by name.",
   date_range: "Number of days to include",
   quoted_post_id: "Leave Text empty to repost this post without a comment",
-  account_ids: "Nonempty JSON array of account IDs. To include every account, use All Accounts instead.",
-  spotlights: "JSON array of Recruiter spotlight filters supported by this talent pool",
+  account_ids: "Nonempty list of account IDs. To include every account, use All Accounts instead.",
+  spotlights: "List of Recruiter spotlight filters supported by this talent pool",
   cursor: "Pagination token from the previous response",
-  attachments: "JSON array of v2 attachments. Use content, filename and content_type for files. Supported messages also accept send_mode and metadata.waveform.",
   config: "Provider configuration as JSON. Auth links accept provider keys including facebook and google_messages.",
   device_session: "Google Messages session as JSON. Use a protected expression.",
   allow_country_fallback: "Whether the proxy may use a different country when the requested country is unavailable",
-  trigger_events: "Array of webhook event names, for example [\"email.update\"]",
-  providers: 'A JSON string such as "*" or an array of provider names',
+  trigger_events: "Webhook event names, for example email.update",
   revoke_mcp_access: "Whether to revoke MCP access for users assigned to this scope when deleting it",
-  expected_account_ids: "JSON array of current account IDs for the concurrency check",
+  expected_account_ids: "List of current account IDs for the concurrency check",
   credential: "Secret for the selected checkpoint option. Use a protected expression.",
   credentials: "Provider credentials as JSON. Use a protected expression and avoid storing secrets in workflows.",
 };
@@ -83,17 +82,11 @@ function property(name: string, field: Field, operation: string): INodePropertie
   }
   if (field === "boolean") return { ...base, type: "boolean", default: false };
   if (field === "number") return { ...base, type: "number", default: name === "limit" ? 10 : 0 };
-  if (field === "json" || field === "array" || field === "secretJson") {
-    const secret = field === "secretJson";
-    return {
-      ...base,
-      displayName: base.displayName + (field === "array" ? " (JSON Array)" : " (JSON)"),
-      type: secret ? "string" : "json",
-      default: "",
-      typeOptions: secret ? { password: true } : {},
-    };
+  if (field === "json" || field === "array") {
+    const input = structuredInput(name, base.displayName, field === "array", operation);
+    return { ...input, description: base.description ?? input.description };
   }
-  return { ...base, type: "string", default: "", typeOptions: { password: field === "secret" } };
+  return { ...base, type: "string", default: "", typeOptions: { password: field === "secret" || field === "secretJson" } };
 }
 
 function fields(spec: Parameters | Route): INodeProperties[] {
@@ -109,13 +102,19 @@ function fields(spec: Parameters | Route): INodeProperties[] {
   const options: INodeProperties[] = [];
   for (const [name, field] of Object.entries({ ...spec.query, ...spec.body })) {
     const input = property(name, field, operation);
-    if (required.includes(name)) {
+    if (required.includes(name) && name !== "text") {
       // A required boolean changes state (pin, star or admin). Require an explicit choice.
       const control = field === "boolean" ? property(name, ["true", "false"], operation) : input;
-      result.push({ ...control, name: "input_" + name, required: name !== "text", displayOptions });
+      result.push({ ...control, name: "input_" + name, required: true, displayOptions });
     } else {
       options.push(input);
     }
+  }
+  if (operation === "updateDraft") {
+    options.push({
+      displayName: "Remove All Attachments", name: "removeAttachments", type: "boolean", default: false,
+      description: "Whether to remove every attachment from this draft", noDataExpression: true,
+    });
   }
   if (options.length) {
     result.push({
@@ -132,35 +131,6 @@ function fields(spec: Parameters | Route): INodeProperties[] {
 }
 
 export const WEBHOOK_OUTPUTS = ["createWebhookEndpoint", "updateWebhookEndpoint", "listWebhookEndpoints"];
-
-const signingSecrets: INodeProperties = {
-  displayName: "Include Webhook Signing Secrets", name: "includeSigningSecrets", type: "boolean", default: false,
-  noDataExpression: true,
-  description: "Whether to expose webhook signing secrets to downstream nodes and execution history",
-};
-
-export const webhookFields: INodeProperties[] = [
-  {
-    displayName: "Replay to All Eligible Endpoints", name: "replayAll", type: "boolean", default: false,
-    noDataExpression: true,
-    description: "Whether to replay to every matching application endpoint. Otherwise provide Endpoint ID in Additional Fields.",
-    displayOptions: { show: { resource: ["webhook"], operation: ["replayWebhookEvent"] } },
-  },
-  {
-    displayName: "Use API Key Scope", name: "useKeyScope", type: "boolean", default: false,
-    noDataExpression: true,
-    description: "Whether to use the key's own scope or the entire application for a service key. Otherwise provide Account Scope ID.",
-    displayOptions: { show: { resource: ["webhook"], operation: ["createWebhookEndpoint"] } },
-  },
-  {
-    displayName: "All Accounts", name: "allAccounts", type: "boolean", default: false,
-    noDataExpression: true,
-    description: "Whether to include all current and future accounts in this scope or application. Otherwise provide Account IDs on creation or omit on update to keep the selection.",
-    displayOptions: { show: { resource: ["webhook"], operation: ["createWebhookEndpoint", "updateWebhookEndpoint"] } },
-  },
-  { ...signingSecrets, displayOptions: { show: { resource: ["webhook"], operation: WEBHOOK_OUTPUTS } } },
-  { ...signingSecrets, displayOptions: { show: { resource: ["anyEndpoint"] } } },
-];
 
 export const routeFields = [...ROUTES, ...EXTENSIONS].flatMap(fields);
 
@@ -192,13 +162,17 @@ function readValue(name: string, field: Field, value: IDataObject[string]) {
   if (field === "recipients") return recipients(String(value));
   if (field === "timer" && /^\d+$/.test(String(value))) return Number(value);
   if (field === "array" || field === "json" || field === "secretJson") {
+    if (field !== "secretJson" && isCollection(value)) return structuredValue(name, value, field === "array");
+    if (name === "muted_until" && typeof value === "string" && !["true", "false"].includes(value)) return value;
+    if (name === "providers" && typeof value === "string") {
+      if (value === "*") return value;
+      const providers = value.split(",").map(item => item.trim()).filter(Boolean);
+      if (!providers.length) throw new Error("Provide at least one provider");
+      return providers;
+    }
     let parsed: IDataObject[string] = value;
     if (typeof value === "string") {
-      try {
-        parsed = JSON.parse(value);
-      } catch {
-        throw new Error(title(name) + " must be valid JSON");
-      }
+      parsed = jsonParse<IDataObject[string]>(value, { errorMessage: title(name) + " must be valid JSON" });
     }
     if (field === "array" && !Array.isArray(parsed)) throw new Error(title(name) + " must be a JSON array");
     return parsed;
@@ -206,15 +180,11 @@ function readValue(name: string, field: Field, value: IDataObject[string]) {
   return value;
 }
 
-function isCollection(value: unknown): value is IDataObject {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function applyWebhookTargets(
-  context: IExecuteFunctions, index: number, operation: string, selected: IDataObject, query: IDataObject, body: IDataObject,
+  options: IDataObject, operation: string, selected: IDataObject, query: IDataObject, body: IDataObject,
 ) {
   function requireTarget(name: string, value: unknown, toggle: string) {
-    if (context.getNodeParameter(toggle, index, false) === true) {
+    if (options[toggle] === true) {
       if (Object.hasOwn(selected, name)) throw new Error("Remove " + title(name) + " when using the broader target");
     } else if (typeof value !== "string" || !value.trim()) {
       throw new Error("Provide " + title(name) + " or explicitly select the broader target");
@@ -236,7 +206,7 @@ function applyWebhookTargets(
   }
 
   const specified = Object.hasOwn(selected, "account_ids");
-  if (context.getNodeParameter("allAccounts", index, false) === true) {
+  if (options.allAccounts === true) {
     if (specified) throw new Error("Remove Account IDs when selecting All Accounts");
     body.account_ids = [];
   } else if (specified || operation === "createWebhookEndpoint") {
@@ -247,19 +217,22 @@ function applyWebhookTargets(
   }
 }
 
-export function parameters(context: IExecuteFunctions, index: number, spec?: Parameters) {
+export function parameters(context: IExecuteFunctions, index: number, spec: Parameters | undefined, options: IDataObject) {
   const query: IDataObject = {};
   const body: IDataObject = {};
   if (!spec) return { query, body };
 
   const { operation, required = [] } = spec;
   const optional = context.getNodeParameter("fields_" + operation, index, {});
-  const selected: IDataObject = isCollection(optional) ? optional : {};
+  if (!isCollection(optional)) throw new Error("Invalid additional fields");
+  const selected: IDataObject = optional;
 
   function collect(target: IDataObject, fields: Record<string, Field> = {}) {
     for (const [name, field] of Object.entries(fields)) {
       const mandatory = required.includes(name);
-      const value = mandatory ? context.getNodeParameter("input_" + name, index, "") : selected[name];
+      const value = mandatory && name === "text"
+        ? selected.text ?? ""
+        : mandatory ? context.getNodeParameter("input_" + name, index, "") : selected[name];
       // An omitted PATCH field keeps the old value. An explicit empty string clears it.
       const clearable = (operation === "updateUserProfile" && name === "bio") ||
         (operation === "updateCommunity" && name === "description");
@@ -271,13 +244,19 @@ export function parameters(context: IExecuteFunctions, index: number, spec?: Par
         if (mandatory) throw new Error("Provide " + title(name));
         continue;
       }
-      target[name] = readValue(name, field, value);
+      const parsed = readValue(name, field, value);
+      if (mandatory && Array.isArray(parsed) && !parsed.length) throw new Error("Provide " + title(name));
+      target[name] = parsed;
     }
   }
 
   collect(query, spec.query);
   collect(body, spec.body);
-  if (spec.resource === "webhook") applyWebhookTargets(context, index, operation, selected, query, body);
+  if (operation === "updateDraft" && selected.removeAttachments === true) {
+    if (Object.hasOwn(selected, "attachments")) throw new Error("Choose either replacement files or Remove All Attachments");
+    body.attachments = [];
+  }
+  if (spec.resource === "webhook") applyWebhookTargets(options, operation, selected, query, body);
   if (spec.operation === "addCommunityChat" && Boolean(body.chat_id) === Boolean(body.name)) {
     throw new Error("Provide either an existing chat ID or a new chat name");
   }
